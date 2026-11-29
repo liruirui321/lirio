@@ -12,9 +12,11 @@ import {
 
 export function StudyHeatmap({
   compact = false,
+  embedded = false,
   onJumpModule,
 }: {
   compact?: boolean;
+  embedded?: boolean;
   onJumpModule?: (mod: StudyModule) => void;
 }) {
   const [studyState, setStudyState] = useState(() => loadStudyTimeState());
@@ -43,7 +45,10 @@ export function StudyHeatmap({
   };
 
   return (
-    <section className={`study-heatmap${compact ? ' compact' : ''}`} aria-label="每日学时热力图">
+    <section
+      className={`study-heatmap${compact ? ' compact' : ''}${embedded ? ' embedded' : ''}`}
+      aria-label="每日学时热力图"
+    >
       <div className="study-heatmap-head">
         <div className="study-heatmap-stats">
           <span className="study-total-pill">

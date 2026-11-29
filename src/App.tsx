@@ -23,7 +23,7 @@ import {
   recordStudySeconds,
   subscribeStudyTime,
 } from './services/studyTimeService';
-import { StudyHeatmap } from './components/StudyHeatmap';
+import { StudyStatsPage } from './components/StudyStatsPage';
 import {
   checkForAppUpdate,
   dismissUpdateToast,
@@ -104,7 +104,7 @@ import {
   IconWave,
 } from './components/Icons';
 
-type HubSection = 'home' | 'listening' | 'words' | 'speak';
+type HubSection = 'home' | 'listening' | 'words' | 'speak' | 'stats';
 type ListeningMode = 'library' | 'audio' | 'dictation' | 'favorites' | 'analysis';
 
 const IMPORT_AUDIO_EXTS = new Set(['mp3', 'wav', 'ogg', 'm4a', 'aac', 'flac', 'aif', 'aiff', 'mp4']);
@@ -159,6 +159,7 @@ export default function App() {
   const [speakCallActive, setSpeakCallActive] = useState(false);
   const [studyTick, setStudyTick] = useState(0);
   const lastUserActivityRef = useRef<number>(Date.now());
+  const prevHubRef = useRef<Exclude<HubSection, 'stats'>>('home');
   const isMobile = useIsMobileLayout();
   const kbOpen = useKeyboardVisible();
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
@@ -312,6 +313,17 @@ export default function App() {
     audioEngine.stop();
     usePlayerStore.getState().setIsPlaying(false);
   };
+
+  const toggleStatsSubpage = useCallback(() => {
+    stopListeningAudio();
+    setHub((cur) => {
+      if (cur === 'stats') {
+        return prevHubRef.current || 'home';
+      }
+      prevHubRef.current = cur;
+      return 'stats';
+    });
+  }, []);
 
   const openLocalAudioPath = async (selected: string, customTitle?: string) => {
     setError('');
@@ -851,11 +863,14 @@ export default function App() {
         e.preventDefault();
         stopListeningAudio();
         setHub('speak');
+      } else if (e.key === '4') {
+        e.preventDefault();
+        toggleStatsSubpage();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [asrBusy, loading, isRec]);
+  }, [asrBusy, loading, isRec, toggleStatsSubpage]);
 
   interface HomeCardProgress {
     label: string;
@@ -976,6 +991,11 @@ export default function App() {
             stopListeningAudio();
             setListeningMode(mode);
           }}
+          onOpenStats={toggleStatsSubpage}
+          onBackHome={() => {
+            stopListeningAudio();
+            setHub(prevHubRef.current || 'home');
+          }}
         />
       ) : (
       /* Breathable Borderless Top Navigation */
@@ -1086,6 +1106,17 @@ export default function App() {
         )}
 
         <div className="toolbar-spacer" />
+
+        <button
+          type="button"
+          className={`icon-btn${hub === 'stats' ? ' active' : ''}`}
+          title="学习时长统计"
+          aria-label="学习时长统计"
+          disabled={asrBusy || !!loading || isRec}
+          onClick={toggleStatsSubpage}
+        >
+          <IconChart size={17} />
+        </button>
 
         {accountState.user ? (
           <button
@@ -1215,12 +1246,6 @@ export default function App() {
               </div>
             </button>
           </div>
-          <StudyHeatmap
-            onJumpModule={(mod) => {
-              if (mod === 'listening') void handleEnterListening(true);
-              else setHub(mod);
-            }}
-          />
           <button
             type="button"
             className="home-community-pill"
@@ -1305,6 +1330,16 @@ export default function App() {
             setSettingsOpen(true);
           }}
           onCallActiveChange={setSpeakCallActive}
+        />
+      )}
+
+      {/* SUBPAGE: Study Time Stats */}
+      {hub === 'stats' && (
+        <StudyStatsPage
+          onJumpModule={(mod) => {
+            if (mod === 'listening') void handleEnterListening(true);
+            else setHub(mod);
+          }}
         />
       )}
 

@@ -24,6 +24,26 @@ export interface HeatmapCell {
   isToday: boolean;
 }
 
+export interface StudyPeriodSummary {
+  listeningSec: number;
+  wordsSec: number;
+  speakSec: number;
+  totalSec: number;
+  activeDays: number;
+  spanDays: number;
+}
+
+export interface DailyStudyRow {
+  dateKey: string;
+  displayDate: string;
+  weekdayLabel: string;
+  listeningSec: number;
+  wordsSec: number;
+  speakSec: number;
+  totalSec: number;
+  isToday: boolean;
+}
+
 const STORAGE_KEY = 'lirio-study-time-v1';
 const DISK_KEY = 'study_time_v1';
 const MAX_DAYS_KEEP = 400;
@@ -222,4 +242,116 @@ export function getHeatmapCells(
     guard++;
   }
   return cells;
+}
+
+const WEEKDAY_LABELS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'] as const;
+
+function parseDateKeyLocal(dateKey: string): Date {
+  const [y, m, d] = dateKey.split('-').map(Number);
+  return new Date(y, (m || 1) - 1, d || 1);
+}
+
+export function getStudyPeriodSummary(
+  state: StudyTimeState,
+  days: number | 'all',
+): StudyPeriodSummary {
+  let listeningSec = 0;
+  let wordsSec = 0;
+  let speakSec = 0;
+  let activeDays = 0;
+
+  if (days === 'all') {
+    const entries = Object.values(state.days);
+    for (const b of entries) {
+      const l = b?.listeningSec || 0;
+      const w = b?.wordsSec || 0;
+      const s = b?.speakSec || 0;
+      listeningSec += l;
+      wordsSec += w;
+      speakSec += s;
+      if (l + w + s > 0) activeDays++;
+    }
+    return {
+      listeningSec,
+      wordsSec,
+      speakSec,
+      totalSec: listeningSec + wordsSec + speakSec,
+      activeDays,
+      spanDays: Math.max(1, entries.length),
+    };
+  }
+
+  const spanDays = Math.max(1, Math.round(days));
+  const today = new Date();
+  const base = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  for (let i = 0; i < spanDays; i++) {
+    const d = new Date(base);
+    d.setDate(base.getDate() - i);
+    const b = state.days[formatLocalDateKey(d)];
+    if (!b) continue;
+    const l = b.listeningSec || 0;
+    const w = b.wordsSec || 0;
+    const s = b.speakSec || 0;
+    listeningSec += l;
+    wordsSec += w;
+    speakSec += s;
+    if (l + w + s > 0) activeDays++;
+  }
+  return {
+    listeningSec,
+    wordsSec,
+    speakSec,
+    totalSec: listeningSec + wordsSec + speakSec,
+    activeDays,
+    spanDays,
+  };
+}
+
+export function getDailyStudyRows(
+  state: StudyTimeState,
+  range: 7 | 30 | 'all',
+  onlyActive = false,
+): DailyStudyRow[] {
+  const today = new Date();
+  const currentYear = today.getFullYear();
+  const todayKey = formatLocalDateKey(today);
+
+  const toRow = (dateKey: string, dateObj: Date): DailyStudyRow => {
+    const b = state.days[dateKey];
+    const listeningSec = b?.listeningSec || 0;
+    const wordsSec = b?.wordsSec || 0;
+    const speakSec = b?.speakSec || 0;
+    const totalSec = listeningSec + wordsSec + speakSec;
+    const [, mm, dd] = dateKey.split('-');
+    const displayDate = dateObj.getFullYear() === currentYear ? `${mm}-${dd}` : dateKey;
+    return {
+      dateKey,
+      displayDate,
+      weekdayLabel: WEEKDAY_LABELS[dateObj.getDay()],
+      listeningSec,
+      wordsSec,
+      speakSec,
+      totalSec,
+      isToday: dateKey === todayKey,
+    };
+  };
+
+  let rows: DailyStudyRow[];
+  if (range === 'all') {
+    const keys = Object.keys(state.days).sort((a, b) => (a < b ? 1 : a > b ? -1 : 0));
+    if (keys.length === 0) {
+      keys.push(todayKey);
+    }
+    rows = keys.map((k) => toRow(k, parseDateKeyLocal(k)));
+  } else {
+    const base = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+    rows = [];
+    for (let i = 0; i < range; i++) {
+      const d = new Date(base);
+      d.setDate(base.getDate() - i);
+      rows.push(toRow(formatLocalDateKey(d), d));
+    }
+  }
+
+  return onlyActive ? rows.filter((r) => r.totalSec > 0 || r.isToday) : rows;
 }
