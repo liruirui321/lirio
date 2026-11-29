@@ -1118,6 +1118,8 @@ export default function App() {
           <IconChart size={17} />
         </button>
 
+        <span className="toolbar-divider" />
+
         {accountState.user ? (
           <button
             type="button"
@@ -1330,6 +1332,7 @@ export default function App() {
             setSettingsOpen(true);
           }}
           onCallActiveChange={setSpeakCallActive}
+          onOpenStudyStats={toggleStatsSubpage}
         />
       )}
 

@@ -13,10 +13,12 @@ import {
 export function StudyHeatmap({
   compact = false,
   embedded = false,
+  hideSummary = false,
   onJumpModule,
 }: {
   compact?: boolean;
   embedded?: boolean;
+  hideSummary?: boolean;
   onJumpModule?: (mod: StudyModule) => void;
 }) {
   const [studyState, setStudyState] = useState(() => loadStudyTimeState());
@@ -49,16 +51,18 @@ export function StudyHeatmap({
       className={`study-heatmap${compact ? ' compact' : ''}${embedded ? ' embedded' : ''}`}
       aria-label="每日学时热力图"
     >
-      <div className="study-heatmap-head">
-        <div className="study-heatmap-stats">
-          <span className="study-total-pill">
-            <strong>今日</strong>
-            <span>{formatStudyDuration(today.totalSec)}</span>
-          </span>
-          {streak > 0 && (
-            <span className="study-streak-pill">连续 {streak} 天</span>
-          )}
-        </div>
+      <div className={`study-heatmap-head${hideSummary ? ' compact-head' : ''}`}>
+        {!hideSummary && (
+          <div className="study-heatmap-stats">
+            <span className="study-total-pill">
+              <strong>今日</strong>
+              <span>{formatStudyDuration(today.totalSec)}</span>
+            </span>
+            {streak > 0 && (
+              <span className="study-streak-pill">连续 {streak} 天</span>
+            )}
+          </div>
+        )}
         <div className="study-module-chips" role="group" aria-label="按板块筛选学时">
           <button
             type="button"
@@ -70,52 +74,55 @@ export function StudyHeatmap({
           <button
             type="button"
             className={`study-mod-chip${filter === 'listening' ? ' active' : ''}`}
-            title="点击筛选精听学时"
+            title="点击筛选精听学时；双击跳转听力"
             onClick={() => toggleFilter('listening')}
             onDoubleClick={() => onJumpModule?.('listening')}
           >
-            精听 {formatStudyDuration(today.listeningSec)}
+            {hideSummary ? '精听' : `精听 ${formatStudyDuration(today.listeningSec)}`}
           </button>
           <button
             type="button"
             className={`study-mod-chip${filter === 'words' ? ' active' : ''}`}
-            title="点击筛选单词听写学时"
+            title="点击筛选单词听写学时；双击跳转单词"
             onClick={() => toggleFilter('words')}
             onDoubleClick={() => onJumpModule?.('words')}
           >
-            单词 {formatStudyDuration(today.wordsSec)}
+            {hideSummary ? '单词' : `单词 ${formatStudyDuration(today.wordsSec)}`}
           </button>
           <button
             type="button"
             className={`study-mod-chip${filter === 'speak' ? ' active' : ''}`}
-            title="点击筛选口语对话学时"
+            title="点击筛选口语对话学时；双击跳转对话"
             onClick={() => toggleFilter('speak')}
             onDoubleClick={() => onJumpModule?.('speak')}
           >
-            口语 {formatStudyDuration(today.speakSec)}
+            {hideSummary ? '口语' : `口语 ${formatStudyDuration(today.speakSec)}`}
           </button>
         </div>
       </div>
 
-      <div
-        className="study-heatmap-grid"
-        onMouseLeave={() => setHovered(null)}
-      >
-        {columns.map((col, ci) => (
-          <div key={ci} className="study-heatmap-col">
-            {col.map((cell) => (
-              <button
-                key={cell.dateKey}
-                type="button"
-                className={`study-cell lv-${cell.level}${cell.isToday ? ' today' : ''}`}
-                aria-label={`${cell.dateKey} 共 ${formatStudyDuration(cell.totalSec)}`}
-                onMouseEnter={() => setHovered(cell)}
-                onFocus={() => setHovered(cell)}
-                onClick={() => setHovered(cell)}
-              />
-            ))}
-          </div>
-        ))}
+      <div className="study-heatmap-scroll">
+        <div
+          className="study-heatmap-grid"
+          data-mod={filter}
+          onMouseLeave={() => setHovered(null)}
+        >
+          {columns.map((col, ci) => (
+            <div key={ci} className="study-heatmap-col">
+              {col.map((cell) => (
+                <button
+                  key={cell.dateKey}
+                  type="button"
+                  className={`study-cell lv-${cell.level}${cell.isToday ? ' today' : ''}`}
+                  aria-label={`${cell.dateKey} 共 ${formatStudyDuration(cell.totalSec)}`}
+                  onMouseEnter={() => setHovered(cell)}
+                  onFocus={() => setHovered(cell)}
+                  onClick={() => setHovered(cell)}
+                />
+              ))}
+            </div>
+          ))}
+        </div>
       </div>
 
       <div className="study-heatmap-foot">

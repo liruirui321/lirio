@@ -210,7 +210,7 @@ export function StudyStatsPage({
             <h2>26 周学习分布</h2>
             <span className="study-section-meta">点击或悬停方块查看当日分项，双击板块筹码可跳转</span>
           </div>
-          <StudyHeatmap embedded onJumpModule={onJumpModule} />
+          <StudyHeatmap embedded hideSummary onJumpModule={onJumpModule} />
         </section>
 
         <section className="study-stats-section" aria-label="每日时长明细表">

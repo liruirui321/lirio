@@ -175,6 +175,7 @@ export function GlobalSettingsModal({
 
   const [showTextKey, setShowTextKey] = useState(false);
   const [showSpeechKey, setShowSpeechKey] = useState(false);
+  const [showQwenKey, setShowQwenKey] = useState(false);
   const [testingConn, setTestingConn] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; msg: string } | null>(null);
   const [statusMsg, setStatusMsg] = useState('');
@@ -887,12 +888,23 @@ export function GlobalSettingsModal({
                       <div className="settings-two-col">
                         <div className="speak-field">
                           <label>实时语音 Key</label>
-                          <input
-                            type="password"
-                            value={config.qwenRealtimeApiKey || ''}
-                            placeholder="sk-..."
-                            onChange={(e) => updateConfig({ qwenRealtimeApiKey: e.target.value })}
-                          />
+                          <div className="settings-key-row">
+                            <input
+                              type={showQwenKey ? 'text' : 'password'}
+                              value={config.qwenRealtimeApiKey || ''}
+                              placeholder="sk-..."
+                              onChange={(e) => updateConfig({ qwenRealtimeApiKey: e.target.value })}
+                            />
+                            <button
+                              type="button"
+                              className="icon-btn"
+                              title={showQwenKey ? '隐藏' : '显示'}
+                              aria-label="切换密钥"
+                              onClick={() => setShowQwenKey((s) => !s)}
+                            >
+                              <IconEye size={15} />
+                            </button>
+                          </div>
                         </div>
                         <div className="speak-field">
                           <label>音色</label>
@@ -903,6 +915,9 @@ export function GlobalSettingsModal({
                             onChange={(val) => updateConfig({ qwenRealtimeVoice: val })}
                           />
                         </div>
+                      </div>
+                      <div style={{ fontSize: 11.5, color: 'var(--muted)', lineHeight: 1.45 }}>
+                        留空时自动回退到标准流式语音，不额外消耗实时语音额度。
                       </div>
                     </div>
                   )}

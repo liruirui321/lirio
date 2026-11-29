@@ -5,10 +5,10 @@ import { bytesToBase64, warmDirectConnection } from '../../services/accountServi
 import { setNativeKeepScreenOn } from '../../services/platform';
 import { recordStudySeconds } from '../../services/studyTimeService';
 import { loadTurnAudioUrl, saveTurnAudio } from '../../services/turnAudioStore';
-import { StudyHeatmap } from '../StudyHeatmap';
 import { CustomSelect, type SelectOption } from '../Corpus/CustomSelect';
 import {
   IconBookmark,
+  IconChart,
   IconChat,
   IconCheck,
   IconClipboard,
@@ -100,11 +100,13 @@ export function SpeakCompanion({
   onClearExternalContext,
   onOpenGlobalSettings,
   onCallActiveChange,
+  onOpenStudyStats,
 }: {
   externalContext?: SpeakExternalContext | null;
   onClearExternalContext?: () => void;
   onOpenGlobalSettings?: () => void;
   onCallActiveChange?: (active: boolean) => void;
+  onOpenStudyStats?: () => void;
 }) {
   const [persisted, setPersisted] = useState<SpeakPersistedState>(() => loadSpeakState());
   const config = persisted.config;
@@ -157,7 +159,9 @@ export function SpeakCompanion({
   const [showTranscript, setShowTranscript] = useState<boolean>(false);
   const [selectedReviewTurnId, setSelectedReviewTurnId] = useState<string | null>(null);
   const [drawerAudioUrl, setDrawerAudioUrl] = useState<string | null>(null);
+  const [drawerAudioPlaying, setDrawerAudioPlaying] = useState<boolean>(false);
   const [drawerShadowing, setDrawerShadowing] = useState<{ key: string; res?: ShadowingResult } | null>(null);
+  const drawerAudioRef = useRef<HTMLAudioElement | null>(null);
 
   // Push-to-Talk state
   const [pttRecording, setPttRecording] = useState<boolean>(false);
@@ -453,13 +457,20 @@ export function SpeakCompanion({
       }
       recorderRef.current?.cancel();
       shadowRecorderRef.current?.cancel();
+      if (drawerAudioRef.current) {
+        try {
+          drawerAudioRef.current.pause();
+          drawerAudioRef.current.currentTime = 0;
+        } catch {}
+        drawerAudioRef.current = null;
+      }
+      if (qwenActiveRef.current) {
+        qwenActiveRef.current = false;
+        void invoke('qwen_rt_disconnect').catch(() => {});
+      }
+      void qwenPlayerRef.current?.close();
+      qwenPlayerRef.current = null;
     };
-    if (qwenActiveRef.current) {
-      qwenActiveRef.current = false;
-      void invoke('qwen_rt_disconnect').catch(() => {});
-    }
-    void qwenPlayerRef.current?.close();
-    qwenPlayerRef.current = null;
   }, [stopAudio]);
 
   const getPlaybackOutput = useCallback((): { ctx: AudioContext; gain: GainNode } | null => {
@@ -2470,16 +2481,18 @@ export function SpeakCompanion({
                   <div className="ptt-locked-row">
                     <button
                       type="button"
-                      className="ptt-action-btn"
+                      className={`icon-btn${pttPreviewPlaying ? ' active' : ''}`}
                       onClick={() => void handleTogglePttPreview()}
-                      title={pttPreviewPlaying ? '停止试听' : '暂停并试听录音'}
+                      title={pttPreviewPlaying ? '停止试听' : '试听录音'}
+                      aria-label={pttPreviewPlaying ? '停止试听' : '试听录音'}
                     >
-                      {pttPreviewPlaying ? <IconStop size={14} /> : <IconPlay size={14} />}
-                      <span>{pttPreviewPlaying ? '停止' : '试听'}</span>
+                      {pttPreviewPlaying ? <IconStop size={15} /> : <IconPlay size={15} />}
                     </button>
                     <button
                       type="button"
-                      className="ptt-action-btn"
+                      className={`icon-btn${pttPaused ? ' active' : ''}`}
+                      title={pttPaused ? '继续录音' : '暂停录音'}
+                      aria-label={pttPaused ? '继续录音' : '暂停录音'}
                       onClick={() => {
                         const rec = recorderRef.current;
                         if (!rec) return;
@@ -2492,20 +2505,19 @@ export function SpeakCompanion({
                         }
                       }}
                     >
-                      {pttPaused ? <IconMic size={14} /> : <IconPause size={14} />}
-                      <span>{pttPaused ? '继续' : '暂停'}</span>
+                      {pttPaused ? <IconMic size={15} /> : <IconPause size={15} />}
                     </button>
                     <span className="ptt-timer">
                       {Math.floor(pttSeconds / 60)}:{String(pttSeconds % 60).padStart(2, '0')}
                     </span>
                     <button
                       type="button"
-                      className="ptt-action-btn danger"
+                      className="icon-btn ptt-cancel-icon"
                       onClick={() => void cancelPttRecording()}
                       title="放弃这段录音"
+                      aria-label="放弃这段录音"
                     >
-                      <IconClose size={14} />
-                      <span>作废</span>
+                      <IconClose size={15} />
                     </button>
                     <button
                       type="button"
@@ -3267,11 +3279,24 @@ export function SpeakCompanion({
         <div className="corpus-panel speak-memory">
           <div className="speak-subhead">
             <h3>通话与模考记录</h3>
-            <button className="icon-btn" title="返回" aria-label="返回" onClick={() => setSubView('call')}>
-              <IconClose size={15} />
-            </button>
+            <div className="speak-subhead-actions">
+              {onOpenStudyStats && (
+                <button
+                  type="button"
+                  className="speak-stats-link-pill"
+                  onClick={onOpenStudyStats}
+                  title="打开学习时长统计页"
+                >
+                  <IconChart size={14} />
+                  <span>查看三板块学时统计</span>
+                  <span aria-hidden="true">›</span>
+                </button>
+              )}
+              <button className="icon-btn" title="返回" aria-label="返回" onClick={() => setSubView('call')}>
+                <IconClose size={15} />
+              </button>
+            </div>
           </div>
-          <StudyHeatmap compact />
           {!persisted.sessions.length ? (
             <div className="corpus-empty">还没有记录。结束一通对话或模考后会自动沉淀在这里。</div>
           ) : (
@@ -3336,15 +3361,52 @@ export function SpeakCompanion({
         if (!targetTurn) return null;
         const rv = targetTurn.review;
         const pron = rv?.pronunciation;
+        const closeReviewDrawer = () => {
+          if (drawerAudioRef.current) {
+            try {
+              drawerAudioRef.current.pause();
+              drawerAudioRef.current.currentTime = 0;
+            } catch {}
+            drawerAudioRef.current = null;
+          }
+          setDrawerAudioPlaying(false);
+          if (drawerAudioUrl) URL.revokeObjectURL(drawerAudioUrl);
+          setDrawerAudioUrl(null);
+          setSelectedReviewTurnId(null);
+        };
+        const handleToggleDrawerAudio = async () => {
+          if (drawerAudioPlaying && drawerAudioRef.current) {
+            try {
+              drawerAudioRef.current.pause();
+              drawerAudioRef.current.currentTime = 0;
+            } catch {}
+            setDrawerAudioPlaying(false);
+            return;
+          }
+          const url = drawerAudioUrl || (await loadTurnAudioUrl(targetTurn.id));
+          if (!url) {
+            setStatusMsg('未找到本轮录音切片');
+            return;
+          }
+          if (!drawerAudioUrl) setDrawerAudioUrl(url);
+          if (drawerAudioRef.current) {
+            try {
+              drawerAudioRef.current.pause();
+            } catch {}
+          }
+          const audio = new Audio(url);
+          drawerAudioRef.current = audio;
+          audio.onended = () => setDrawerAudioPlaying(false);
+          audio.onerror = () => setDrawerAudioPlaying(false);
+          try {
+            await audio.play();
+            setDrawerAudioPlaying(true);
+          } catch {
+            setDrawerAudioPlaying(false);
+          }
+        };
         return (
-          <div
-            className="turn-review-backdrop"
-            onClick={() => {
-              if (drawerAudioUrl) URL.revokeObjectURL(drawerAudioUrl);
-              setDrawerAudioUrl(null);
-              setSelectedReviewTurnId(null);
-            }}
-          >
+          <div className="turn-review-backdrop" onClick={closeReviewDrawer}>
             <div className="turn-review-drawer" onClick={(e) => e.stopPropagation()}>
               <div className="turn-review-head">
                 <div className="turn-review-title">
@@ -3357,32 +3419,19 @@ export function SpeakCompanion({
                   {targetTurn.hasAudio && (
                     <button
                       type="button"
-                      className="turn-audio-btn"
-                      title="回放这一轮我的原声"
-                      onClick={async () => {
-                        const url = drawerAudioUrl || (await loadTurnAudioUrl(targetTurn.id));
-                        if (!url) {
-                          setStatusMsg('未找到本轮录音切片');
-                          return;
-                        }
-                        if (!drawerAudioUrl) setDrawerAudioUrl(url);
-                        const audio = new Audio(url);
-                        void audio.play();
-                      }}
+                      className={`turn-audio-btn${drawerAudioPlaying ? ' playing' : ''}`}
+                      title={drawerAudioPlaying ? '停止播放原声' : '回放这一轮我的原声'}
+                      onClick={() => void handleToggleDrawerAudio()}
                     >
-                      <IconVolume size={14} />
-                      <span>原声复听</span>
+                      {drawerAudioPlaying ? <IconStop size={14} /> : <IconVolume size={14} />}
+                      <span>{drawerAudioPlaying ? '停止' : '原声复听'}</span>
                     </button>
                   )}
                   <button
                     type="button"
                     className="icon-btn"
                     aria-label="关闭抽屉"
-                    onClick={() => {
-                      if (drawerAudioUrl) URL.revokeObjectURL(drawerAudioUrl);
-                      setDrawerAudioUrl(null);
-                      setSelectedReviewTurnId(null);
-                    }}
+                    onClick={closeReviewDrawer}
                   >
                     <IconClose size={15} />
                   </button>

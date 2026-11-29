@@ -3,6 +3,8 @@ import { usePlayerStore } from '../../stores/playerStore';
 import { useProjectStore } from '../../stores/projectStore';
 import { audioEngine } from '../../services/audioEngine';
 import { useParallelRecording } from '../../hooks/useParallelRecording';
+import { CustomSelect } from '../Corpus/CustomSelect';
+import { IconMic, IconPause, IconPlay, IconRepeat, IconStop } from '../Icons';
 
 function formatTime(s: number): string {
   const m = Math.floor(s / 60);
@@ -10,6 +12,11 @@ function formatTime(s: number): string {
   const ms = Math.floor((s % 1) * 10);
   return `${m}:${sec.toString().padStart(2, '0')}.${ms}`;
 }
+
+const RATE_OPTIONS = [0.5, 0.75, 1, 1.25, 1.5, 2].map((v) => ({
+  value: String(v),
+  label: `${v}×`,
+}));
 
 export function Transport() {
   const { isPlaying, isRecording, currentTime, duration, setCurrentTime, setIsPlaying } = usePlayerStore();
@@ -93,25 +100,81 @@ export function Transport() {
   const progress = duration > 0 ? (currentTime / duration) * 100 : 0;
 
   return (
-    <div style={{ padding: '12px 16px', background: '#121d2c', borderTop: '1px solid #253953', display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-      <button onClick={handleStop} disabled={!project} style={btnStyle('#555')}>■</button>
-      <button onClick={handlePlayPause} disabled={!project || isRecording} style={btnStyle(isPlaying ? '#e67e22' : '#658dc0')}>
-        {isPlaying ? '⏸' : '▶'}
+    <div className="transport-bar">
+      <button
+        type="button"
+        className="icon-btn"
+        title="停止"
+        aria-label="停止"
+        disabled={!project}
+        onClick={handleStop}
+      >
+        <IconStop size={15} />
       </button>
-      <button onClick={handleRecord} disabled={!project} style={btnStyle(isRecording ? '#c0392b' : '#e74c3c')}>
-        {isRecording ? '■ 结束录音' : '● 跟读录音'}
+      <button
+        type="button"
+        className="icon-btn primary"
+        title={isPlaying ? '暂停' : '播放'}
+        aria-label={isPlaying ? '暂停' : '播放'}
+        disabled={!project || isRecording}
+        onClick={handlePlayPause}
+      >
+        {isPlaying ? <IconPause size={15} /> : <IconPlay size={15} />}
       </button>
-      <button onClick={stopRecording} disabled={!isRecording} style={btnStyle('#7f8c8d')}>■ 保存录音</button>
-      <label style={{fontSize:12}}>速度 <select aria-label="播放速度" value={rate} disabled={isRecording || !project}
-        title="当前使用音频采样变速，音调也会变化"
-        onChange={e => { const next = Number(e.target.value); setRate(next); if (project) void audioEngine.setPlaybackRate(next, project.tracks); }}>
-        {[0.5,0.75,1,1.25,1.5,2].map(v => <option key={v} value={v}>{v}×</option>)}
-      </select></label>
-      <button disabled={!project || isRecording} style={btnStyle('#1e2e43')} onClick={() => {setLoopA(currentTime); setLoopB(null); setLoopEnabled(false);}}>A {loopA === null ? '—' : formatTime(loopA)}</button>
-      <button disabled={!project || isRecording || loopA === null || currentTime <= loopA + 0.1} style={btnStyle('#1e2e43')} onClick={() => {setLoopB(currentTime); setLoopEnabled(true);}}>B {loopB === null ? '—' : formatTime(loopB)}</button>
-      <button disabled={isRecording || loopB === null} aria-pressed={loopEnabled} style={btnStyle(loopEnabled ? '#324d70' : '#1e2e43')} onClick={() => setLoopEnabled(!loopEnabled)}>A–B 循环</button>
-      <div style={{ flex: 1, minWidth:80, height: 4, background: '#253953', borderRadius: 2, cursor: 'pointer' }}
-        onClick={e => {
+      <button
+        type="button"
+        className={`transport-pill${isRecording ? ' danger' : ''}`}
+        title={isRecording ? '结束并保存录音' : '跟读录音'}
+        disabled={!project}
+        onClick={handleRecord}
+      >
+        {isRecording ? <IconStop size={13} /> : <IconMic size={14} />}
+        <span>{isRecording ? '结束录音' : '跟读录音'}</span>
+      </button>
+      <CustomSelect
+        value={String(rate)}
+        options={RATE_OPTIONS}
+        disabled={isRecording || !project}
+        title="播放速度（当前使用音频采样变速）"
+        minWidth={68}
+        onChange={(v) => {
+          const next = Number(v);
+          setRate(next);
+          if (project) void audioEngine.setPlaybackRate(next, project.tracks);
+        }}
+      />
+      <button
+        type="button"
+        className="transport-pill"
+        title="设当前位置为 A 点 ([)"
+        disabled={!project || isRecording}
+        onClick={() => { setLoopA(currentTime); setLoopB(null); setLoopEnabled(false); }}
+      >
+        A {loopA === null ? '—' : formatTime(loopA)}
+      </button>
+      <button
+        type="button"
+        className="transport-pill"
+        title="设当前位置为 B 点并开启循环 (])"
+        disabled={!project || isRecording || loopA === null || currentTime <= loopA + 0.1}
+        onClick={() => { setLoopB(currentTime); setLoopEnabled(true); }}
+      >
+        B {loopB === null ? '—' : formatTime(loopB)}
+      </button>
+      <button
+        type="button"
+        className={`icon-btn${loopEnabled ? ' active' : ''}`}
+        title="开关 A–B 循环"
+        aria-label="开关 A–B 循环"
+        disabled={isRecording || loopB === null}
+        aria-pressed={loopEnabled}
+        onClick={() => setLoopEnabled(!loopEnabled)}
+      >
+        <IconRepeat size={15} />
+      </button>
+      <div
+        className="transport-progress"
+        onClick={(e) => {
           if (!project || isRecording) return;
           const rect = e.currentTarget.getBoundingClientRect();
           const ratio = (e.clientX - rect.left) / rect.width;
@@ -121,18 +184,11 @@ export function Transport() {
           setCurrentTime(t);
         }}
       >
-        <div style={{ width: `${progress}%`, height: '100%', background: '#658dc0', borderRadius: 2 }} />
+        <div className="transport-progress-fill" style={{ width: `${progress}%` }} />
       </div>
-      <span style={{ color: '#a2bde0', fontSize: 13, fontFamily: 'monospace', minWidth: 80 }}>
+      <span className="transport-time">
         {formatTime(currentTime)} / {formatTime(duration)}
       </span>
     </div>
   );
-}
-
-function btnStyle(bg: string): React.CSSProperties {
-  return {
-    padding: '6px 12px', background: bg, border: 'none', borderRadius: 4,
-    color: '#fff', cursor: 'pointer', fontSize: 13,
-  };
 }

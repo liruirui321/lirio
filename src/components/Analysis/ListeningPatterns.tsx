@@ -2,6 +2,7 @@ import {useEffect,useMemo,useRef,useState} from 'react';
 import {listeningInsights,type Pronunciations,type ListeningInsight} from '../../services/listeningInsights';
 import type {Submission} from '../../services/submissions';
 import {ReviewAudio} from '../../services/reviewAudio';
+import {CustomSelect} from '../Corpus/CustomSelect';
 import pronunciationUrl from '../../data/pronunciations.json?url';
 import license from '../../data/CMUDICT-LICENSE.txt?raw';
 
@@ -18,7 +19,32 @@ export function ListeningPatterns({records,word}:{records:Submission[];word:stri
  return <div className="analysis-panel listening-patterns"><h2>语流听辨 · 连读与弱读</h2>
  <p className="analysis-note">结合前后词、词典读音和历史提交寻找可能原因；尚未对原录音做声学诊断。连读不等于词汇不熟，线索需通过重听确认。空白或大面积漏写的提交不推断发音原因。</p>
  {dictionaryError&&<p role="status">{dictionaryError}，暂显示弱读与待核对线索。</p>}
- <div className="listening-tools"><select aria-label="语流分析类型" value={kind} onChange={e=>{setKind(e.target.value);setLimit(12);}}><option>全部</option>{categories.map(k=><option key={k}>{k}</option>)}</select><select aria-label="分析重听速度" value={rate} onChange={e=>{player.current.stop();setRate(Number(e.target.value));}}><option value="1">原速</option><option value="0.85">0.85×（会变调）</option></select><button onClick={()=>{player.current.stop();setStatus('已停止');}}>停止重听</button><span role="status">{status}</span></div>
+ <div className="listening-tools">
+  <CustomSelect
+    value={kind}
+    title="语流分析类型"
+    minWidth={108}
+    options={['全部', ...categories].map((k) => ({ value: k, label: k }))}
+    onChange={(v) => {
+      setKind(v);
+      setLimit(12);
+    }}
+  />
+  <CustomSelect
+    value={String(rate)}
+    title="分析重听速度"
+    minWidth={132}
+    options={[
+      { value: '1', label: '原速' },
+      { value: '0.85', label: '0.85×（会变调）' },
+    ]}
+    onChange={(v) => {
+      player.current.stop();
+      setRate(Number(v));
+    }}
+  />
+  <button onClick={()=>{player.current.stop();setStatus('已停止');}}>停止重听</button><span role="status">{status}</span>
+ </div>
  {error&&<p role="alert">{error}</p>}
  <div className="listening-tags">{categories.map(k=><span key={k}>{k} · {new Set(insights.filter(i=>i.kind===k).map(i=>i.record.id)).size} 次提交</span>)}</div>
  {!matching.length&&<p>当前范围没有可分析的错词线索。数字等价答案和 noun 占位不会作为听辨错误。</p>}
