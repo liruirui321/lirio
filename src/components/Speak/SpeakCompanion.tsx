@@ -20,6 +20,7 @@ import {
   IconPhone,
   IconPlay,
   IconPlus,
+  IconReplay,
   IconSend,
   IconSettings,
   IconShuffle,
@@ -1857,6 +1858,38 @@ export function SpeakCompanion({
     handleHangUpRef.current = handleHangUp;
   }, [handleHangUp]);
 
+  const handleRegenerateReview = useCallback(async () => {
+    if (reviewing || !activeReview || !activeReview.turns?.length) return;
+    setReviewing(true);
+    setStatusMsg('正在重新生成本场复盘…');
+    try {
+      const { summary, takeaways, qaPolishes, memoryPatch, ieltsScore } = await generateSessionTakeaways(
+        configRef.current,
+        activeReview.mode,
+        activeReview.turns,
+        memoryRef.current,
+      );
+      const updated: SpeakSessionRecord = {
+        ...activeReview,
+        summary,
+        takeaways,
+        qaPolishes,
+        ieltsScore,
+      };
+      updatePersisted((prev) => ({
+        ...prev,
+        memory: mergeMemory(prev.memory, memoryPatch),
+        sessions: prev.sessions.map((x) => (x.id === updated.id ? updated : x)),
+      }));
+      setActiveReview(updated);
+      setStatusMsg('');
+    } catch (e) {
+      setStatusMsg('重新生成复盘失败：' + String(e));
+    } finally {
+      setReviewing(false);
+    }
+  }, [reviewing, activeReview, updatePersisted]);
+
   const handleManualTextSend = useCallback(async () => {
     const clean = draftText.trim();
     if (!clean) return;
@@ -2726,6 +2759,18 @@ export function SpeakCompanion({
               <p>{activeReview.summary}</p>
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              {activeReview.turns?.length > 0 && (
+                <button
+                  type="button"
+                  className="icon-btn"
+                  disabled={reviewing}
+                  title={reviewing ? '正在重新生成复盘…' : '重新生成本场复盘'}
+                  aria-label="重新生成本场复盘"
+                  onClick={() => void handleRegenerateReview()}
+                >
+                  <IconReplay size={16} />
+                </button>
+              )}
               {activeReview.mode === 'companion' && activeReview.turns?.length > 0 && (
                 <button
                   type="button"
@@ -2808,7 +2853,19 @@ export function SpeakCompanion({
           )}
 
           {activeReview.takeaways.length === 0 ? (
-            <div className="corpus-empty">本次未提炼出需要升级的表达。</div>
+            <div className="corpus-empty" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 12, flexWrap: 'wrap' }}>
+              <span>{reviewing ? '正在重新生成本场复盘…' : '本次未提炼出需要升级的表达。'}</span>
+              {activeReview.turns?.length > 0 && (
+                <button
+                  type="button"
+                  className="primary"
+                  disabled={reviewing}
+                  onClick={() => void handleRegenerateReview()}
+                >
+                  {reviewing ? '正在生成…' : '重新生成复盘'}
+                </button>
+              )}
+            </div>
           ) : (
             <div className="takeaway-list">
               {activeReview.takeaways.map((tk, idx) => {

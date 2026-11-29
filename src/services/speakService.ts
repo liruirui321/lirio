@@ -2190,10 +2190,11 @@ async function callActiveLlm(
   messages: { role: string; content: string }[],
   temperature = 0.7,
   feature = 'AI 对话',
+  maxTokens?: number,
 ): Promise<string> {
   const acct = getAccountState();
   if (acct.aiMode === 'pro_balance') {
-    return proxyChat({ messages, temperature, feature });
+    return proxyChat({ messages, temperature, feature, maxTokens });
   }
   return callCustomLlm(config, messages, temperature);
 }
@@ -2444,6 +2445,95 @@ export function mergeMemory(prev: UserMemoryProfile, patch: MemoryPatch): UserMe
   };
 }
 
+function closeTruncatedJsonPrefix(prefix: string): Record<string, any> | null {
+  const stack: string[] = [];
+  let inString = false;
+  let escaped = false;
+  for (let i = 0; i < prefix.length; i++) {
+    const ch = prefix[i];
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === '\\') {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+    } else if (ch === '{') {
+      stack.push('}');
+    } else if (ch === '[') {
+      stack.push(']');
+    } else if ((ch === '}' || ch === ']') && stack[stack.length - 1] === ch) {
+      stack.pop();
+    }
+  }
+  if (inString) return null;
+  const trimmed = prefix.replace(/[,\s]+$/, '');
+  const repaired = trimmed + [...stack].reverse().join('');
+  try {
+    const obj = JSON.parse(repaired);
+    return obj && typeof obj === 'object' ? obj : null;
+  } catch {
+    return null;
+  }
+}
+
+function parseReviewJsonRobust(raw: string): Record<string, any> | null {
+  const stripped = String(raw || '')
+    .replace(/```(?:json)?/gi, '')
+    .replace(/```/g, '')
+    .trim();
+  const firstBrace = stripped.indexOf('{');
+  if (firstBrace < 0) return null;
+  const candidate = stripped.slice(firstBrace);
+  const lastBrace = candidate.lastIndexOf('}');
+  if (lastBrace > 0) {
+    try {
+      const parsed = JSON.parse(candidate.slice(0, lastBrace + 1));
+      if (parsed && typeof parsed === 'object') return parsed;
+    } catch {}
+  }
+
+  // Track comma boundaries outside strings so truncated JSON can roll back cleanly
+  const commaIndices: number[] = [];
+  let inString = false;
+  let escaped = false;
+  for (let i = 0; i < candidate.length; i++) {
+    const ch = candidate[i];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') inString = true;
+    else if (ch === ',' || ch === '}' || ch === ']') commaIndices.push(i + (ch === ',' ? 0 : 1));
+  }
+
+  const direct = closeTruncatedJsonPrefix(candidate);
+  if (direct) return direct;
+
+  for (let k = commaIndices.length - 1; k >= Math.max(0, commaIndices.length - 24); k--) {
+    const cut = commaIndices[k];
+    const recovered = closeTruncatedJsonPrefix(candidate.slice(0, cut));
+    if (recovered) return recovered;
+  }
+
+  const sumMatch = candidate.match(/"summary"\s*:\s*"((?:\\.|[^"\\])*)"/);
+  if (sumMatch) {
+    try {
+      return { summary: JSON.parse(`"${sumMatch[1]}"`) };
+    } catch {
+      return { summary: sumMatch[1] };
+    }
+  }
+  return null;
+}
+
 export async function generateSessionTakeaways(
   config: SpeakConfig,
   mode: SpeakMode,
@@ -2461,9 +2551,15 @@ export async function generateSessionTakeaways(
     return { summary: '本次通话尚未有发言记录。', takeaways: [], qaPolishes: [], memoryPatch: {} };
   }
 
-  const transcript = turns
+  let transcript = turns
     .map((t) => `${t.role === 'user' ? 'Candidate' : mode === 'examiner' ? 'Examiner' : 'Partner'}: ${t.text}`)
     .join('\n');
+  if (transcript.length > 28000) {
+    transcript =
+      transcript.slice(0, 10000) +
+      '\n... (中间部分已略) ...\n' +
+      transcript.slice(-17500);
+  }
 
   const levelProfile = getSpeakLevelProfile(config.speakLevel);
   const system =
@@ -2472,20 +2568,21 @@ export async function generateSessionTakeaways(
           'You are a Senior Certified IELTS Speaking Examiner evaluating a mock speaking test transcript.',
           'Assess strictly against the 4 official IELTS Speaking Band Descriptors: Fluency & Coherence, Lexical Resource, Grammatical Range & Accuracy, and Pronunciation/Delivery.',
           `Target spoken polish level selected by the learner: ${levelProfile.id} (${levelProfile.shortTitle}, ${levelProfile.cefr}) -> ${levelProfile.reviewTarget}.`,
-          'Also produce BOTH:',
-          `1) "qaPolishes": for EVERY question asked by the Examiner that the Candidate answered, provide a natural spoken demonstration ("polished") calibrated to ${levelProfile.id} (${levelProfile.reviewTarget}) that keeps the Candidate's own core idea, plus a concise Chinese tip ("tip", <=25 chars).`,
-          `2) "takeaways": 3 to 5 reusable natural spoken expressions/upgrades matched to ${levelProfile.id} grounded in what the Candidate said, plus durable memory notes.`,
+          'Produce all sections cleanly and concisely so the full JSON finishes without truncation:',
+          `1) "takeaways": 3 to 5 reusable natural spoken expressions/upgrades matched to ${levelProfile.id} grounded in what the Candidate said.`,
+          `2) "qaPolishes": select 4 to 8 most representative/improvable questions across the mock test (covering Warm-up/Part 1, Part 2, and Part 3 when present); give a concise natural demonstration ("polished", <=45 words) calibrated to ${levelProfile.id} keeping the Candidate's own core idea, plus a concise Chinese tip ("tip", <=25 chars).`,
+          '3) "memory": durable background/habits/topics/targetPhrases notes.',
           'Return ONLY valid JSON with this exact schema (no markdown fences):',
-          '{"summary":"用2句专业温和的中文总结本次模考表现与最核心提分点","ieltsScore":{"overall":"6.5","fluency":{"band":"6.5","note":"简短中文点评"},"lexical":{"band":"6.5","note":"简短中文点评"},"grammar":{"band":"6.5","note":"简短中文点评"},"pronunciation":{"band":"6.5","note":"基于表达节奏与句式自然度的中文提示"}},"qaPolishes":[{"question":"考官原问","userSaid":"考生原答要点","polished":"保留考生观点但更地道流利的示范口语回答","tip":"一句话中文点拨"}],"takeaways":[{"said":"考生原话","native":"更地道自然的口语表达","phrase":"核心短语/搭配","zh":"中文意思","why":"一句话说明提分逻辑"}],"memory":{"aboutMe":["新了解到的背景或目标"],"habits":["暴露出的高频口语习惯或失分点"],"recurringTopics":["本次考察话题"],"targetPhrases":["核心短语"]}}',
+          '{"summary":"用2句专业温和的中文总结本次模考表现与最核心提分点","ieltsScore":{"overall":"6.5","fluency":{"band":"6.5","note":"简短中文点评"},"lexical":{"band":"6.5","note":"简短中文点评"},"grammar":{"band":"6.5","note":"简短中文点评"},"pronunciation":{"band":"6.5","note":"基于表达节奏与句式自然度的中文提示"}},"takeaways":[{"said":"考生原话","native":"更地道自然的口语表达","phrase":"核心短语/搭配","zh":"中文意思","why":"一句话说明提分逻辑"}],"qaPolishes":[{"question":"考官原问","userSaid":"考生原答要点","polished":"保留考生观点但更地道流利的示范口语回答","tip":"一句话中文点拨"}],"memory":{"aboutMe":["新了解到的背景或目标"],"habits":["暴露出的高频口语习惯或失分点"],"recurringTopics":["本次考察话题"],"targetPhrases":["核心短语"]}}',
         ].join('\n')
       : [
           'You are a warm, perceptive personal bilingual English coach reviewing a voice call.',
           'Focus on places where the user code-switched into Chinese, hesitated, or used Chinglish / stiff phrasing.',
           `Target spoken polish level selected by the learner: ${levelProfile.id} (${levelProfile.shortTitle}, ${levelProfile.cefr}) -> ${levelProfile.reviewTarget}.`,
-          `Provide "qaPolishes" for each main Partner prompt the user answered (preserving their personal meaning in natural ${levelProfile.id} spoken English), plus "takeaways" calibrated to ${levelProfile.id} and personal memory.`,
+          `Provide 3 to 5 high-value "takeaways" and 4 to 8 representative "qaPolishes" (each polished <=45 words, preserving their personal meaning in natural ${levelProfile.id} spoken English), plus personal memory.`,
           existingMemory.habits.length ? `Known habits so far: ${existingMemory.habits.join('; ')}` : '',
           'Return ONLY valid JSON with this exact schema (no markdown fences):',
-          '{"summary":"用2句温和简洁的中文总结本次对话亮点与流利度表现","qaPolishes":[{"question":"对方的问题","userSaid":"用户原回答","polished":"更地道自然的整句口语改写（保留原意）","tip":"一句话中文点拨"}],"takeaways":[{"said":"用户原话","native":"更地道自然的整句口语说法","phrase":"值得记忆的核心短语","zh":"核心短语中文意思","why":"一句话中文点拨"}],"memory":{"aboutMe":["新了解到的用户背景/目标"],"habits":["观察到的用户表达习惯或卡壳模式"],"recurringTopics":["本次聊到的核心话题"],"targetPhrases":["核心英文短语"]}}',
+          '{"summary":"用2句温和简洁的中文总结本次对话亮点与流利度表现","takeaways":[{"said":"用户原话","native":"更地道自然的整句口语说法","phrase":"值得记忆的核心短语","zh":"核心短语中文意思","why":"一句话中文点拨"}],"qaPolishes":[{"question":"对方的问题","userSaid":"用户原回答","polished":"更地道自然的整句口语改写（保留原意）","tip":"一句话中文点拨"}],"memory":{"aboutMe":["新了解到的用户背景/目标"],"habits":["观察到的用户表达习惯或卡壳模式"],"recurringTopics":["本次聊到的核心话题"],"targetPhrases":["核心英文短语"]}}',
         ]
           .filter(Boolean)
           .join('\n');
@@ -2498,78 +2595,78 @@ export async function generateSessionTakeaways(
     ],
     0.3,
     '课后复盘',
+    3800,
   );
 
-  try {
-    const match = raw.match(/\{[\s\S]*\}/);
-    const parsed = JSON.parse(match ? match[0] : raw);
-    const takeaways: TakeawayItem[] = Array.isArray(parsed.takeaways)
-      ? parsed.takeaways
-          .filter((x: any) => x && typeof x.native === 'string')
-          .map((x: any) => ({
-            said: String(x.said || ''),
-            native: String(x.native || ''),
-            phrase: String(x.phrase || x.native || ''),
-            zh: String(x.zh || ''),
-            why: String(x.why || ''),
-          }))
-      : [];
-    const qaPolishes: QaPolishItem[] = Array.isArray(parsed.qaPolishes)
-      ? parsed.qaPolishes
-          .filter((x: any) => x && typeof x.polished === 'string')
-          .map((x: any) => ({
-            question: String(x.question || ''),
-            userSaid: String(x.userSaid || ''),
-            polished: String(x.polished || ''),
-            tip: String(x.tip || ''),
-          }))
-      : [];
-    const mem = parsed.memory || {};
-    const memoryPatch: MemoryPatch = {
-      aboutMe: Array.isArray(mem.aboutMe) ? mem.aboutMe : [],
-      habits: Array.isArray(mem.habits) ? mem.habits : [],
-      recurringTopics: Array.isArray(mem.recurringTopics) ? mem.recurringTopics : [],
-      targetPhrases: Array.isArray(mem.targetPhrases)
-        ? mem.targetPhrases
-        : takeaways.map((t) => t.phrase).filter(Boolean),
-    };
-    const ieltsScore: IeltsBandBreakdown | undefined = parsed.ieltsScore
-      ? {
-          overall: String(parsed.ieltsScore.overall || '6.5'),
-          fluency: {
-            band: String(parsed.ieltsScore.fluency?.band || '6.5'),
-            note: String(parsed.ieltsScore.fluency?.note || ''),
-          },
-          lexical: {
-            band: String(parsed.ieltsScore.lexical?.band || '6.5'),
-            note: String(parsed.ieltsScore.lexical?.note || ''),
-          },
-          grammar: {
-            band: String(parsed.ieltsScore.grammar?.band || '6.5'),
-            note: String(parsed.ieltsScore.grammar?.note || ''),
-          },
-          pronunciation: {
-            band: String(parsed.ieltsScore.pronunciation?.band || '6.5'),
-            note: String(parsed.ieltsScore.pronunciation?.note || ''),
-          },
-        }
-      : undefined;
-
+  const parsed = parseReviewJsonRobust(raw);
+  if (!parsed) {
     return {
-      summary: String(parsed.summary || '本次通话已完成复盘。'),
-      takeaways,
-      qaPolishes,
-      memoryPatch,
-      ieltsScore,
-    };
-  } catch {
-    return {
-      summary: raw.slice(0, 240) || '本次通话已完成复盘。',
+      summary: '复盘生成内容不完整，请点击「重新生成复盘」重试。',
       takeaways: [],
       qaPolishes: [],
       memoryPatch: {},
     };
   }
+
+  const takeaways: TakeawayItem[] = Array.isArray(parsed.takeaways)
+    ? parsed.takeaways
+        .filter((x: any) => x && typeof x.native === 'string')
+        .map((x: any) => ({
+          said: String(x.said || ''),
+          native: String(x.native || ''),
+          phrase: String(x.phrase || x.native || ''),
+          zh: String(x.zh || ''),
+          why: String(x.why || ''),
+        }))
+    : [];
+  const qaPolishes: QaPolishItem[] = Array.isArray(parsed.qaPolishes)
+    ? parsed.qaPolishes
+        .filter((x: any) => x && typeof x.polished === 'string')
+        .map((x: any) => ({
+          question: String(x.question || ''),
+          userSaid: String(x.userSaid || ''),
+          polished: String(x.polished || ''),
+          tip: String(x.tip || ''),
+        }))
+    : [];
+  const mem = parsed.memory || {};
+  const memoryPatch: MemoryPatch = {
+    aboutMe: Array.isArray(mem.aboutMe) ? mem.aboutMe : [],
+    habits: Array.isArray(mem.habits) ? mem.habits : [],
+    recurringTopics: Array.isArray(mem.recurringTopics) ? mem.recurringTopics : [],
+    targetPhrases: Array.isArray(mem.targetPhrases)
+      ? mem.targetPhrases
+      : takeaways.map((t) => t.phrase).filter(Boolean),
+  };
+  const ieltsScore: IeltsBandBreakdown | undefined = parsed.ieltsScore
+    ? {
+        overall: String(parsed.ieltsScore.overall || '6.5'),
+        fluency: {
+          band: String(parsed.ieltsScore.fluency?.band || '6.5'),
+          note: String(parsed.ieltsScore.fluency?.note || ''),
+        },
+        lexical: {
+          band: String(parsed.ieltsScore.lexical?.band || '6.5'),
+          note: String(parsed.ieltsScore.lexical?.note || ''),
+        },
+        grammar: {
+          band: String(parsed.ieltsScore.grammar?.band || '6.5'),
+          note: String(parsed.ieltsScore.grammar?.note || ''),
+        },
+        pronunciation: {
+          band: String(parsed.ieltsScore.pronunciation?.band || '6.5'),
+          note: String(parsed.ieltsScore.pronunciation?.note || ''),
+        },
+      }
+    : undefined;
+
+  return {
+    summary: String(parsed.summary || '本次通话已完成复盘。'),
+    takeaways,
+    qaPolishes,
+    memoryPatch,
+    ieltsScore,
+  };
 }
 
 export function addPhraseToWordModule(phrase: string, zh: string): boolean {

@@ -795,7 +795,7 @@ try {
     400,
   );
   assert.equal(
-    (await req('POST', '/api/ai/chat', { messages: [{ role: 'user', content: 'a'.repeat(24001) }] }, cherryToken))
+    (await req('POST', '/api/ai/chat', { messages: [{ role: 'user', content: 'a'.repeat(48001) }] }, cherryToken))
       .status,
     400,
   );

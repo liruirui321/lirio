@@ -2093,12 +2093,12 @@ export function createLirioServer({ dbPath } = {}) {
             return null;
           }
           totalChars += m.content.length;
-          if (totalChars > 24000) {
-            sendJson(res, 400, { error: '单次对话上下文过长（最多 24000 字符）。' });
+          if (totalChars > 48000) {
+            sendJson(res, 400, { error: '单次对话上下文过长（最多 48000 字符）。' });
             return null;
           }
         }
-        const safeMaxTokens = Math.min(Math.max(64, Number(body.maxTokens) || 1200), 2048);
+        const safeMaxTokens = Math.min(Math.max(64, Number(body.maxTokens) || 1200), 4096);
         return { user, body, safeMaxTokens };
       };
 

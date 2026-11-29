@@ -51,7 +51,7 @@ export async function forwardChatCompletion({ messages, temperature = 0.7, maxTo
   const apiKey =
     (process.env.LIRIO_LLM_API_KEY || '').trim() ||
     (provider === 'deepseek' ? (process.env.DEEPSEEK_API_KEY || '').trim() : '');
-  const safeMaxTokens = Math.min(Math.max(64, Number(maxTokens) || 1200), 2048);
+  const safeMaxTokens = Math.min(Math.max(64, Number(maxTokens) || 1200), 4096);
 
   if (isMockMode()) {
     const lastUser = [...(messages || [])].reverse().find((m) => m.role === 'user')?.content || '';
@@ -204,7 +204,7 @@ export async function forwardChatCompletionStream({ messages, temperature = 0.7,
   const apiKey =
     (process.env.LIRIO_LLM_API_KEY || '').trim() ||
     (provider === 'deepseek' ? (process.env.DEEPSEEK_API_KEY || '').trim() : '');
-  const safeMaxTokens = Math.min(Math.max(64, Number(maxTokens) || 1200), 2048);
+  const safeMaxTokens = Math.min(Math.max(64, Number(maxTokens) || 1200), 4096);
 
   if (isMockMode()) {
     const res = await forwardChatCompletion({ messages, temperature, maxTokens: safeMaxTokens });
