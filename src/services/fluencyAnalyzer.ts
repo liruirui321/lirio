@@ -42,6 +42,7 @@ export interface PauseClusterExample {
   sessionId: string;
   topicTitle: string;
   hasAudio: boolean;
+  kind: 'hesitation' | 'block' | 'filler';
   startMs: number;
   durationMs: number;
   beforeText: string;
@@ -837,8 +838,8 @@ export async function backfillSessionFluencyFromAudio(
 
 function shortenEdgeText(txt: string, fromStart: boolean): string {
   const words = txt.trim().split(/\s+/);
-  if (words.length <= 5) return txt.trim();
-  return fromStart ? `${words.slice(0, 5).join(' ')}…` : `…${words.slice(-5).join(' ')}`;
+  if (words.length <= 12) return txt.trim();
+  return fromStart ? `${words.slice(0, 12).join(' ')}…` : `…${words.slice(-12).join(' ')}`;
 }
 
 export function clusterFluencyBottlenecks(sessions: SpeakSessionRecord[]): FluencyAnalyticsReport {
@@ -949,24 +950,23 @@ export function clusterFluencyBottlenecks(sessions: SpeakSessionRecord[]): Fluen
         if (seg.durationMs > bucket.maxPauseMs) bucket.maxPauseMs = seg.durationMs;
         topicEntry.causes.set(cause, (topicEntry.causes.get(cause) || 0) + 1);
 
-        if (bucket.examples.length < 4) {
-          const prevSeg = fl.segments
-            .slice(0, i)
-            .reverse()
-            .find((x) => x.kind === 'speech' && x.text);
-          const nextSeg = fl.segments.slice(i + 1).find((x) => x.kind === 'speech' && x.text);
-          bucket.examples.push({
-            turnId: t.id,
-            sessionId: s.id,
-            topicTitle: s.topicTitle,
-            hasAudio: Boolean(t.hasAudio),
-            startMs: seg.startMs,
-            durationMs: seg.durationMs,
-            beforeText: prevSeg?.text ? shortenEdgeText(prevSeg.text, false) : '（起句）',
-            marker: seg.kind === 'filler' ? seg.text || 'um' : `${(seg.durationMs / 1000).toFixed(1)}s`,
-            afterText: nextSeg?.text ? shortenEdgeText(nextSeg.text, true) : '（句尾）',
-          });
-        }
+        const prevSeg = fl.segments
+          .slice(0, i)
+          .reverse()
+          .find((x) => x.kind === 'speech' && x.text);
+        const nextSeg = fl.segments.slice(i + 1).find((x) => x.kind === 'speech' && x.text);
+        bucket.examples.push({
+          turnId: t.id,
+          sessionId: s.id,
+          topicTitle: s.topicTitle,
+          hasAudio: Boolean(t.hasAudio),
+          kind: seg.kind,
+          startMs: seg.startMs,
+          durationMs: seg.durationMs,
+          beforeText: prevSeg?.text ? shortenEdgeText(prevSeg.text, false) : '（起句）',
+          marker: seg.kind === 'filler' ? seg.text || 'um' : `${(seg.durationMs / 1000).toFixed(1)}s`,
+          afterText: nextSeg?.text ? shortenEdgeText(nextSeg.text, true) : '（句尾）',
+        });
       }
     }
 
@@ -984,16 +984,28 @@ export function clusterFluencyBottlenecks(sessions: SpeakSessionRecord[]): Fluen
     Array.from(causeStats.values()).reduce((sum, x) => sum + x.count, 0),
   );
   const clusters: PauseClusterItem[] = Array.from(causeStats.entries())
-    .map(([cause, d]) => ({
-      cause,
-      label: CAUSE_META[cause].label,
-      subtitle: CAUSE_META[cause].subtitle,
-      count: d.count,
-      sharePct: Math.round((d.count / totalClusterCount) * 100),
-      avgPauseMs: Math.round(d.totalPauseMs / Math.max(1, d.count)),
-      maxPauseMs: d.maxPauseMs,
-      examples: d.examples,
-    }))
+    .map(([cause, d]) => {
+      const seenEx = new Set<string>();
+      const topExamples = [...d.examples]
+        .sort((a, b) => b.durationMs - a.durationMs)
+        .filter((ex) => {
+          const key = `${ex.turnId}:${ex.startMs}`;
+          if (seenEx.has(key)) return false;
+          seenEx.add(key);
+          return true;
+        })
+        .slice(0, 4);
+      return {
+        cause,
+        label: CAUSE_META[cause].label,
+        subtitle: CAUSE_META[cause].subtitle,
+        count: d.count,
+        sharePct: Math.round((d.count / totalClusterCount) * 100),
+        avgPauseMs: Math.round(d.totalPauseMs / Math.max(1, d.count)),
+        maxPauseMs: d.maxPauseMs,
+        examples: topExamples,
+      };
+    })
     .sort((a, b) => b.count - a.count);
 
   const hotspots: TopicPauseHotspot[] = Array.from(topicMap.values())

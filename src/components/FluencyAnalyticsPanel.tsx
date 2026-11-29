@@ -23,6 +23,7 @@ import {
 } from '../services/speakService';
 import { type StudyModule } from '../services/studyTimeService';
 import { loadTurnAudioUrl } from '../services/turnAudioStore';
+import { CustomSelect } from './Corpus/CustomSelect';
 import { FluencyRhythmStrip } from './Speak/FluencyRhythmStrip';
 import {
   IconBookmark,
@@ -43,6 +44,7 @@ export function FluencyAnalyticsPanel({
 }) {
   const [persisted, setPersisted] = useState(() => loadSpeakState());
   const [backfilling, setBackfilling] = useState(false);
+  const [scopeSessionId, setScopeSessionId] = useState<'all' | string>('all');
   const [expandedCause, setExpandedCause] = useState<PauseRootCause | null>(null);
   const [playingKey, setPlayingKey] = useState<string | null>(null);
   const [recordingTurnId, setRecordingTurnId] = useState<string | null>(null);
@@ -127,14 +129,28 @@ export function FluencyAnalyticsPanel({
       .finally(() => setBackfilling(false));
   }, [persisted.sessions]);
 
-  const report = useMemo(
-    () => clusterFluencyBottlenecks(persisted.sessions),
+  const analyzedSessionsList = useMemo(
+    () =>
+      persisted.sessions.filter((s) =>
+        (s.turns || []).some((t) => t.role === 'user' && t.fluency),
+      ),
     [persisted.sessions],
   );
 
+  const scopedSessions = useMemo(() => {
+    if (scopeSessionId === 'all') return persisted.sessions;
+    const hit = persisted.sessions.filter((s) => s.id === scopeSessionId);
+    return hit.length > 0 ? hit : persisted.sessions;
+  }, [persisted.sessions, scopeSessionId]);
+
+  const report = useMemo(
+    () => clusterFluencyBottlenecks(scopedSessions),
+    [scopedSessions],
+  );
+
   const drillItems = useMemo(
-    () => extractStallDrillItems(persisted.sessions, 5),
-    [persisted.sessions],
+    () => extractStallDrillItems(scopedSessions, 5),
+    [scopedSessions],
   );
 
   useEffect(() => {
@@ -385,6 +401,30 @@ export function FluencyAnalyticsPanel({
 
   return (
     <div className="fluency-analytics-stack">
+      <div className="fluency-scope-bar">
+        <span className="fluency-scope-label">诊断统计范围</span>
+        <CustomSelect
+          value={scopeSessionId}
+          minWidth={240}
+          menuWidth={340}
+          options={[
+            {
+              value: 'all',
+              label: `全部聊天与模考汇总（共 ${analyzedSessionsList.length} 场）`,
+            },
+            ...analyzedSessionsList.map((s) => {
+              const dt = new Date(s.timestamp);
+              const mmdd = `${dt.getMonth() + 1}/${dt.getDate()} ${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`;
+              return {
+                value: s.id,
+                label: `${mmdd} · ${s.topicTitle}`,
+              };
+            }),
+          ]}
+          onChange={(v) => setScopeSessionId(v)}
+        />
+      </div>
+
       <section className="study-kpi-grid" aria-label="语流核心指标">
         <div className="study-kpi-card">
           <span className="study-kpi-label">平均语速</span>
@@ -460,7 +500,11 @@ export function FluencyAnalyticsPanel({
                           <div key={i} className="fluency-snippet-row">
                             <div className="fluency-snippet-text">
                               <span className="fluency-snippet-ctx">{ex.beforeText}</span>
-                              <span className="fluency-pause-pill block inline">{ex.marker}</span>
+                              <span
+                                className={`fluency-pause-pill ${ex.kind === 'block' ? 'block' : 'hesitation'} inline`}
+                              >
+                                {ex.marker}
+                              </span>
                               <span className="fluency-snippet-ctx">{ex.afterText}</span>
                               <small className="fluency-snippet-topic">{ex.topicTitle}</small>
                             </div>

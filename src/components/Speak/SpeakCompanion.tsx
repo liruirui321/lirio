@@ -172,6 +172,10 @@ export function SpeakCompanion({
   const [drawerAudioTimeMs, setDrawerAudioTimeMs] = useState<number | null>(null);
   const [drawerShadowing, setDrawerShadowing] = useState<{ key: string; res?: ShadowingResult } | null>(null);
   const drawerAudioRef = useRef<HTMLAudioElement | null>(null);
+  const [inlinePlayTurnId, setInlinePlayTurnId] = useState<string | null>(null);
+  const [inlinePlayTimeMs, setInlinePlayTimeMs] = useState<number | null>(null);
+  const inlineAudioRef = useRef<HTMLAudioElement | null>(null);
+  const inlineAudioUrlRef = useRef<string | null>(null);
 
   // Push-to-Talk state
   const [pttRecording, setPttRecording] = useState<boolean>(false);
@@ -478,6 +482,17 @@ export function SpeakCompanion({
           drawerAudioRef.current.currentTime = 0;
         } catch {}
         drawerAudioRef.current = null;
+      }
+      if (inlineAudioRef.current) {
+        try {
+          inlineAudioRef.current.pause();
+          inlineAudioRef.current.currentTime = 0;
+        } catch {}
+        inlineAudioRef.current = null;
+      }
+      if (inlineAudioUrlRef.current) {
+        URL.revokeObjectURL(inlineAudioUrlRef.current);
+        inlineAudioUrlRef.current = null;
       }
       if (qwenActiveRef.current) {
         qwenActiveRef.current = false;
@@ -1884,6 +1899,85 @@ export function SpeakCompanion({
   }, [handleHangUp]);
 
   useEffect(() => {
+    if (!inlinePlayTurnId) return;
+    let raf = 0;
+    const tick = () => {
+      const audio = inlineAudioRef.current;
+      if (audio) {
+        setInlinePlayTimeMs(Math.round((audio.currentTime || 0) * 1000));
+      }
+      raf = window.requestAnimationFrame(tick);
+    };
+    raf = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(raf);
+  }, [inlinePlayTurnId]);
+
+  const stopInlinePlay = useCallback(() => {
+    if (inlineAudioRef.current) {
+      try {
+        inlineAudioRef.current.pause();
+        inlineAudioRef.current.currentTime = 0;
+      } catch {}
+      inlineAudioRef.current = null;
+    }
+    if (inlineAudioUrlRef.current) {
+      URL.revokeObjectURL(inlineAudioUrlRef.current);
+      inlineAudioUrlRef.current = null;
+    }
+    setInlinePlayTurnId(null);
+    setInlinePlayTimeMs(null);
+  }, []);
+
+  const playInlineTurnAt = useCallback(
+    async (turnId: string, startMs = 0, toggleOffIfPlaying = false) => {
+      if (toggleOffIfPlaying && inlinePlayTurnId === turnId) {
+        stopInlinePlay();
+        return;
+      }
+      let url = inlinePlayTurnId === turnId ? inlineAudioUrlRef.current : null;
+      if (!url) {
+        stopInlinePlay();
+        url = await loadTurnAudioUrl(turnId);
+        if (!url) {
+          setStatusMsg('未找到该轮录音切片');
+          return;
+        }
+        inlineAudioUrlRef.current = url;
+        const audio = new Audio(url);
+        inlineAudioRef.current = audio;
+        audio.onended = () => stopInlinePlay();
+        audio.onerror = () => stopInlinePlay();
+      }
+      const audio = inlineAudioRef.current;
+      if (!audio) return;
+      const targetSec = Math.max(0, startMs / 1000);
+      try {
+        if (audio.readyState >= 1) {
+          audio.currentTime = targetSec;
+        } else {
+          audio.onloadedmetadata = () => {
+            try {
+              audio.currentTime = targetSec;
+            } catch {}
+          };
+        }
+      } catch {}
+      setInlinePlayTurnId(turnId);
+      setInlinePlayTimeMs(Math.round(targetSec * 1000));
+      try {
+        await audio.play();
+      } catch {
+        stopInlinePlay();
+      }
+    },
+    [inlinePlayTurnId, stopInlinePlay],
+  );
+
+  useEffect(() => {
+    if (subView !== 'review') stopInlinePlay();
+  }, [subView, stopInlinePlay]);
+
+  useEffect(() => {
     if (!drawerAudioPlaying) return;
     let raf = 0;
     const tick = () => {
@@ -2919,34 +3013,70 @@ export function SpeakCompanion({
             const maxPause = Math.max(...userTurnsWithFluency.map((t) => t.fluency!.longestPauseMs));
             return (
               <div className="session-rhythm-card">
-                <div className="speak-subhead" style={{ marginBottom: 8 }}>
-                  <h3>语流停顿图谱（点击任意轮次查看对齐文本与跳听）</h3>
+                <div className="speak-subhead" style={{ marginBottom: 4, flexWrap: 'wrap', gap: 10 }}>
+                  <h3>语流停顿图谱（直观标出每句停顿位置 · 点颜色条或停顿胶囊立即跳听原声）</h3>
                   <div className="fluency-metrics-row compact">
                     <span>均速 <b>{avgWpm > 0 ? `${avgWpm} WPM` : '—'}</b></span>
                     <span>连续词长 <b>{avgMlr} 词</b></span>
                     <span>最长停顿 <b>{maxPause > 0 ? `${(maxPause / 1000).toFixed(1)}s` : '—'}</b></span>
+                    <div className="fluency-legend" aria-label="色阶图例">
+                      <span><i className="fluency-dot speech" aria-hidden="true" />流利</span>
+                      <span><i className="fluency-dot breath" aria-hidden="true" />气口</span>
+                      <span><i className="fluency-dot hesitation" aria-hidden="true" />思考停顿</span>
+                      <span><i className="fluency-dot block" aria-hidden="true" />长卡壳</span>
+                    </div>
                   </div>
                 </div>
                 <div className="session-rhythm-list">
-                  {userTurnsWithFluency.map((t, idx) => (
-                    <button
-                      key={t.id}
-                      type="button"
-                      className="session-rhythm-row"
-                      onClick={() => setSelectedReviewTurnId(t.id)}
-                    >
-                      <span className="session-rhythm-idx">R{idx + 1}</span>
-                      <span className="session-rhythm-snippet">{t.text}</span>
-                      <span className="session-rhythm-bar">
-                        <FluencyRhythmStrip telemetry={t.fluency!} compact />
-                      </span>
-                      <span className="session-rhythm-meta">
-                        {t.fluency!.hesitationCount + t.fluency!.blockCount > 0
-                          ? `${t.fluency!.hesitationCount + t.fluency!.blockCount} 停顿`
-                          : '流畅'}
-                      </span>
-                    </button>
-                  ))}
+                  {userTurnsWithFluency.map((t, idx) => {
+                    const fl = t.fluency!;
+                    const stallCount = fl.hesitationCount + fl.blockCount + fl.filledPauseCount;
+                    const isPlayingThis = inlinePlayTurnId === t.id;
+                    return (
+                      <div key={t.id} className="session-rhythm-item">
+                        <div className="session-rhythm-item-head">
+                          <div className="session-rhythm-item-left">
+                            <span className="session-rhythm-idx">R{idx + 1}</span>
+                            <span className="session-rhythm-meta">
+                              {stallCount > 0
+                                ? `${stallCount} 处停顿 · 最长 ${(fl.longestPauseMs / 1000).toFixed(1)}s · 连续词长 ${fl.meanLengthOfRun} 词`
+                                : `流畅 · 连续词长 ${fl.meanLengthOfRun} 词`}
+                            </span>
+                          </div>
+                          <div className="session-rhythm-item-actions">
+                            {t.hasAudio && (
+                              <button
+                                type="button"
+                                className={`icon-btn${isPlayingThis ? ' active' : ''}`}
+                                title={isPlayingThis ? '停止原声' : '播放这一句原声'}
+                                aria-label={isPlayingThis ? '停止原声' : '播放这一句原声'}
+                                onClick={() => void playInlineTurnAt(t.id, 0, true)}
+                              >
+                                {isPlayingThis ? <IconStop size={14} /> : <IconVolume size={14} />}
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className="study-filter-pill"
+                              onClick={() => {
+                                stopInlinePlay();
+                                setSelectedReviewTurnId(t.id);
+                              }}
+                            >
+                              详细诊断 ›
+                            </button>
+                          </div>
+                        </div>
+                        <FluencyRhythmStrip
+                          telemetry={fl}
+                          showMetrics={false}
+                          currentTimeMs={isPlayingThis ? inlinePlayTimeMs : null}
+                          isPlaying={isPlayingThis}
+                          onSeekMs={t.hasAudio ? (ms) => void playInlineTurnAt(t.id, ms) : undefined}
+                        />
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             );

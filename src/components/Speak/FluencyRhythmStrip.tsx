@@ -20,6 +20,7 @@ export function FluencyRhythmStrip({
   isPlaying = false,
   onSeekMs,
   compact = false,
+  showMetrics = true,
   showLegend = false,
 }: {
   telemetry: TurnFluencyTelemetry;
@@ -27,9 +28,11 @@ export function FluencyRhythmStrip({
   isPlaying?: boolean;
   onSeekMs?: (ms: number) => void;
   compact?: boolean;
+  showMetrics?: boolean;
   showLegend?: boolean;
 }) {
   const durationMs = Math.max(1, telemetry.durationMs);
+  const showMetricsEnabled = showMetrics !== false;
   const showPlayhead = currentTimeMs !== null && currentTimeMs >= 0 && (isPlaying || currentTimeMs > 0);
   const playheadPct = showPlayhead ? Math.min(100, Math.max(0, (currentTimeMs! / durationMs) * 100)) : 0;
 
@@ -124,7 +127,8 @@ export function FluencyRhythmStrip({
             })}
           </div>
 
-          <div className="fluency-metrics-row">
+          {showMetricsEnabled && (
+            <div className="fluency-metrics-row">
             <span>
               语速 <b>{telemetry.articulationWpm > 0 ? `${telemetry.articulationWpm} WPM` : '—'}</b>
             </span>
@@ -160,6 +164,7 @@ export function FluencyRhythmStrip({
               </div>
             )}
           </div>
+          )}
         </>
       )}
     </div>
