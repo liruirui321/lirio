@@ -209,6 +209,14 @@ export const IconMic = ({ size = 20, ...p }: IconProps) => (
   </svg>
 );
 
+export const IconHandsFree = ({ size = 16, ...p }: IconProps) => (
+  <svg {...base(size)} {...p}>
+    <circle cx="12" cy="12" r="2" />
+    <path d="M8.5 8.5a5 5 0 0 0 0 7M15.5 8.5a5 5 0 0 1 0 7" />
+    <path d="M5.7 5.7a9 9 0 0 0 0 12.6M18.3 5.7a9 9 0 0 1 0 12.6" />
+  </svg>
+);
+
 export const IconStop = ({ size = 18, ...p }: IconProps) => (
   <svg {...base(size)} {...p}>
     <rect x="6.5" y="6.5" width="11" height="11" rx="2" />

@@ -5036,7 +5036,20 @@ textarea:focus { outline: none; }
   font-size: 11.5px;
   white-space: nowrap;
 }
-.speak-top-actions .seg-pill.compact-seg {
+.seg-pill.icon-seg {
+  padding: 3px;
+  gap: 2px;
+}
+.seg-pill.icon-seg button {
+  width: 30px;
+  height: 26px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.speak-top-actions .seg-pill.compact-seg,
+.speak-top-actions .seg-pill.icon-seg {
   margin-right: 4px;
 }
 .ptt-bar {

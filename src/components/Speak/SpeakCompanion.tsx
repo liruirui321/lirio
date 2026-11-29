@@ -20,6 +20,7 @@ import {
   IconCheck,
   IconClipboard,
   IconClose,
+  IconHandsFree,
   IconIncognito,
   IconKeyboard,
   IconMic,
@@ -2489,11 +2490,13 @@ export function SpeakCompanion({
 
         <div className="speak-top-actions">
           {subView === 'call' && (
-            <div className="seg-pill compact-seg" role="group" aria-label="收音方式">
+            <div className="seg-pill icon-seg" role="group" aria-label="收音方式">
               <button
                 type="button"
                 className={inputMode === 'vad' ? 'active' : ''}
-                title="自动检测停顿免手持"
+                title="免手持 · 自动检测停顿"
+                aria-label="免手持模式"
+                aria-pressed={inputMode === 'vad'}
                 onClick={() => {
                   if (pttRecording) void cancelPttRecording();
                   inputModeRef.current = 'vad';
@@ -2503,12 +2506,14 @@ export function SpeakCompanion({
                   }
                 }}
               >
-                免手持
+                <IconHandsFree size={15} />
               </button>
               <button
                 type="button"
                 className={inputMode === 'ptt' ? 'active' : ''}
-                title="点击开始/结束说话、不抢话"
+                title="点击说 · 点击或按空格开始/发送"
+                aria-label="点击说模式"
+                aria-pressed={inputMode === 'ptt'}
                 onClick={() => {
                   inputModeRef.current = 'ptt';
                   updatePersisted((prev) => ({ ...prev, inputMode: 'ptt' }));
@@ -2517,7 +2522,7 @@ export function SpeakCompanion({
                   }
                 }}
               >
-                点击说
+                <IconMic size={15} />
               </button>
             </div>
           )}
