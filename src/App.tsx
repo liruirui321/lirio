@@ -1343,6 +1343,10 @@ export default function App() {
             if (mod === 'listening') void handleEnterListening(true);
             else setHub(mod);
           }}
+          onLaunchSpeakDrill={(ctx) => {
+            setSpeakContext(ctx);
+            setHub('speak');
+          }}
         />
       )}
 

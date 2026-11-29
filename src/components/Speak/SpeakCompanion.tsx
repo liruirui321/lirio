@@ -4,7 +4,13 @@ import { listen } from '@tauri-apps/api/event';
 import { bytesToBase64, warmDirectConnection } from '../../services/accountService';
 import { setNativeKeepScreenOn } from '../../services/platform';
 import { recordStudySeconds } from '../../services/studyTimeService';
-import { loadTurnAudioUrl, saveTurnAudio } from '../../services/turnAudioStore';
+import { loadTurnAudioBytes, loadTurnAudioUrl, saveTurnAudio } from '../../services/turnAudioStore';
+import {
+  analyzeTurnFluency,
+  backfillSessionFluencyFromAudio,
+  type TurnFluencyTelemetry,
+} from '../../services/fluencyAnalyzer';
+import { FluencyRhythmStrip } from './FluencyRhythmStrip';
 import { CustomSelect, type SelectOption } from '../Corpus/CustomSelect';
 import {
   IconBookmark,
@@ -77,6 +83,7 @@ import {
   type SpeakPersistedState,
   type SpeakSessionRecord,
   type SpeakTurn,
+  type SpeechWordTiming,
   type StreamAsrSession,
   type TurnReviewData,
   type UserMemoryProfile,
@@ -161,6 +168,7 @@ export function SpeakCompanion({
   const [selectedReviewTurnId, setSelectedReviewTurnId] = useState<string | null>(null);
   const [drawerAudioUrl, setDrawerAudioUrl] = useState<string | null>(null);
   const [drawerAudioPlaying, setDrawerAudioPlaying] = useState<boolean>(false);
+  const [drawerAudioTimeMs, setDrawerAudioTimeMs] = useState<number | null>(null);
   const [drawerShadowing, setDrawerShadowing] = useState<{ key: string; res?: ShadowingResult } | null>(null);
   const drawerAudioRef = useRef<HTMLAudioElement | null>(null);
 
@@ -338,19 +346,24 @@ export function SpeakCompanion({
     pendingResolve?.();
   }, []);
 
-  const transcribeWithActiveStream = useCallback(async (wav: Uint8Array): Promise<string> => {
-    const sess = streamSessionRef.current;
-    streamSessionRef.current = null;
-    if (sess) {
-      try {
-        const streamed = (await sess.finish()).trim();
-        if (streamed) return streamed;
-      } catch {
-        // fallback to batch ASR below
+  const transcribeWithActiveStream = useCallback(
+    async (wav: Uint8Array): Promise<{ text: string; wordTimings?: SpeechWordTiming[] }> => {
+      const sess = streamSessionRef.current;
+      streamSessionRef.current = null;
+      if (sess) {
+        try {
+          const streamed = (await sess.finish()).trim();
+          if (streamed) {
+            return { text: streamed, wordTimings: sess.getWordTimings?.() };
+          }
+        } catch {
+          // fallback to batch ASR below
+        }
       }
-    }
-    return transcribeVoice(wav);
-  }, []);
+      return { text: await transcribeVoice(wav) };
+    },
+    [],
+  );
 
   const stopRecorder = useCallback(async () => {
     const rec = recorderRef.current;
@@ -645,7 +658,9 @@ export function SpeakCompanion({
     [stopAudio, playSingleAudioUrl],
   );
 
-  const processUserTurnInCallRef = useRef<(text: string, wav16k?: Uint8Array) => Promise<void>>(async () => {});
+  const processUserTurnInCallRef = useRef<
+    (text: string, wav16k?: Uint8Array, wordTimings?: SpeechWordTiming[]) => Promise<void>
+  >(async () => {});
 
   const beginListeningTurn = useCallback(async () => {
     if (!callActiveRef.current || callPausedRef.current) return;
@@ -713,10 +728,10 @@ export function SpeakCompanion({
           }
           setCallPhase('transcribing');
           try {
-            const text = await transcribeWithActiveStream(wav);
+            const asrRes = await transcribeWithActiveStream(wav);
             setLiveUserText('');
             if (!callActiveRef.current || callPausedRef.current) return;
-            await processUserTurnInCallRef.current(text, wav);
+            await processUserTurnInCallRef.current(asrRes.text, wav, asrRes.wordTimings);
           } catch (e) {
             setLiveUserText('');
             if (!callActiveRef.current || callPausedRef.current) return;
@@ -843,10 +858,10 @@ export function SpeakCompanion({
         beginListeningTurn();
         return;
       }
-      const text = await transcribeWithActiveStream(wav);
+      const asrRes = await transcribeWithActiveStream(wav);
       setLiveUserText('');
       if (!callActiveRef.current || callPausedRef.current) return;
-      await processUserTurnInCallRef.current(text, wav);
+      await processUserTurnInCallRef.current(asrRes.text, wav, asrRes.wordTimings);
     } catch (e) {
       setLiveUserText('');
       setStatusMsg(String(e));
@@ -888,7 +903,7 @@ export function SpeakCompanion({
   }, [pttPaused, pttPreviewPlaying]);
 
   const processUserTurnInCall = useCallback(
-    async (text: string, wav16k?: Uint8Array) => {
+    async (text: string, wav16k?: Uint8Array, wordTimings?: SpeechWordTiming[]) => {
       const clean = text.trim();
       if (!clean) {
         if (callActiveRef.current) beginListeningTurn();
@@ -902,12 +917,18 @@ export function SpeakCompanion({
       if (hasAudio && wav16k) {
         void saveTurnAudio(turnId, wav16k);
       }
+      const fluency: TurnFluencyTelemetry = analyzeTurnFluency(
+        clean,
+        hasAudio ? wav16k : undefined,
+        wordTimings,
+      );
       const userTurn: SpeakTurn = {
         id: turnId,
         role: 'user',
         text: clean,
         timestamp: Date.now(),
         hasAudio,
+        fluency,
       };
       const nextTurns = [...turnsRef.current, userTurn];
       turnsRef.current = nextTurns;
@@ -1291,9 +1312,11 @@ export function SpeakCompanion({
             if (!callActiveRef.current) return;
             if (wav.length >= 400) {
               try {
-                const text = await transcribeWithActiveStream(wav);
+                const asrRes = await transcribeWithActiveStream(wav);
                 setLiveUserText('');
-                if (callActiveRef.current) await processUserTurnInCall(text);
+                if (callActiveRef.current) {
+                  await processUserTurnInCall(asrRes.text, wav, asrRes.wordTimings);
+                }
               } catch (e) {
                 setStatusMsg(String(e));
               }
@@ -1650,10 +1673,10 @@ export function SpeakCompanion({
           beginListeningTurn();
           return;
         }
-        const text = await transcribeWithActiveStream(wav);
+        const asrRes = await transcribeWithActiveStream(wav);
         setLiveUserText('');
         if (!callActiveRef.current || callPausedRef.current) return;
-        await processUserTurnInCall(text);
+        await processUserTurnInCall(asrRes.text, wav, asrRes.wordTimings);
       } catch (e) {
         setLiveUserText('');
         setStatusMsg(String(e));
@@ -1857,6 +1880,58 @@ export function SpeakCompanion({
   useEffect(() => {
     handleHangUpRef.current = handleHangUp;
   }, [handleHangUp]);
+
+  useEffect(() => {
+    if (!drawerAudioPlaying) return;
+    let raf = 0;
+    const tick = () => {
+      const audio = drawerAudioRef.current;
+      if (audio) {
+        setDrawerAudioTimeMs(Math.round((audio.currentTime || 0) * 1000));
+      }
+      raf = window.requestAnimationFrame(tick);
+    };
+    raf = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(raf);
+  }, [drawerAudioPlaying]);
+
+  useEffect(() => {
+    if (subView !== 'review' || !activeReview) return;
+    const needsBackfill = (activeReview.turns || []).some(
+      (t) => t.role === 'user' && t.hasAudio && !t.fluency,
+    );
+    if (!needsBackfill) return;
+    let cancelled = false;
+    void backfillSessionFluencyFromAudio([activeReview], 40).then(({ sessions, changedCount }) => {
+      if (cancelled || changedCount === 0 || !sessions[0]) return;
+      const updated = sessions[0];
+      setActiveReview((cur) => (cur && cur.id === updated.id ? updated : cur));
+      updatePersisted((prev) => ({
+        ...prev,
+        sessions: prev.sessions.map((s) => (s.id === updated.id ? updated : s)),
+      }));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [subView, activeReview?.id, updatePersisted]);
+
+  useEffect(() => {
+    if (!selectedReviewTurnId) return;
+    const target =
+      turnsRef.current.find((x) => x.id === selectedReviewTurnId) ||
+      activeReview?.turns.find((x) => x.id === selectedReviewTurnId);
+    if (!target || target.role !== 'user' || target.fluency || !target.hasAudio) return;
+    let cancelled = false;
+    void loadTurnAudioBytes(target.id).then((wav) => {
+      if (cancelled || !wav || wav.length < 44) return;
+      const telemetry = analyzeTurnFluency(target.text, wav);
+      updateTurnById(target.id, { fluency: telemetry });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedReviewTurnId, activeReview?.id, updateTurnById]);
 
   const handleRegenerateReview = useCallback(async () => {
     if (reviewing || !activeReview || !activeReview.turns?.length) return;
@@ -2822,6 +2897,59 @@ export function SpeakCompanion({
             </div>
           )}
 
+          {(() => {
+            const userTurnsWithFluency = (activeReview.turns || []).filter(
+              (t) => t.role === 'user' && t.fluency,
+            );
+            if (!userTurnsWithFluency.length) return null;
+            const avgWpm = (() => {
+              const vals = userTurnsWithFluency
+                .map((t) => t.fluency!.articulationWpm)
+                .filter((v) => v > 0);
+              return vals.length ? Math.round(vals.reduce((a, b) => a + b, 0) / vals.length) : 0;
+            })();
+            const avgMlr = Number(
+              (
+                userTurnsWithFluency.reduce((a, t) => a + t.fluency!.meanLengthOfRun, 0) /
+                userTurnsWithFluency.length
+              ).toFixed(1),
+            );
+            const maxPause = Math.max(...userTurnsWithFluency.map((t) => t.fluency!.longestPauseMs));
+            return (
+              <div className="session-rhythm-card">
+                <div className="speak-subhead" style={{ marginBottom: 8 }}>
+                  <h3>语流停顿图谱（点击任意轮次查看对齐文本与跳听）</h3>
+                  <div className="fluency-metrics-row compact">
+                    <span>均速 <b>{avgWpm > 0 ? `${avgWpm} WPM` : '—'}</b></span>
+                    <span>连续词长 <b>{avgMlr} 词</b></span>
+                    <span>最长停顿 <b>{maxPause > 0 ? `${(maxPause / 1000).toFixed(1)}s` : '—'}</b></span>
+                  </div>
+                </div>
+                <div className="session-rhythm-list">
+                  {userTurnsWithFluency.map((t, idx) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      className="session-rhythm-row"
+                      onClick={() => setSelectedReviewTurnId(t.id)}
+                    >
+                      <span className="session-rhythm-idx">R{idx + 1}</span>
+                      <span className="session-rhythm-snippet">{t.text}</span>
+                      <span className="session-rhythm-bar">
+                        <FluencyRhythmStrip telemetry={t.fluency!} compact />
+                      </span>
+                      <span className="session-rhythm-meta">
+                        {t.fluency!.hesitationCount + t.fluency!.blockCount > 0
+                          ? `${t.fluency!.hesitationCount + t.fluency!.blockCount} 停顿`
+                          : '流畅'}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            );
+          })()}
+
           {activeReview.qaPolishes && activeReview.qaPolishes.length > 0 && (
             <div className="qa-polish-section">
               <div className="speak-subhead" style={{ marginBottom: 8 }}>
@@ -3418,6 +3546,7 @@ export function SpeakCompanion({
         if (!targetTurn) return null;
         const rv = targetTurn.review;
         const pron = rv?.pronunciation;
+        const fluencyTelemetry = targetTurn.fluency || analyzeTurnFluency(targetTurn.text);
         const closeReviewDrawer = () => {
           if (drawerAudioRef.current) {
             try {
@@ -3427,9 +3556,56 @@ export function SpeakCompanion({
             drawerAudioRef.current = null;
           }
           setDrawerAudioPlaying(false);
+          setDrawerAudioTimeMs(null);
           if (drawerAudioUrl) URL.revokeObjectURL(drawerAudioUrl);
           setDrawerAudioUrl(null);
           setSelectedReviewTurnId(null);
+        };
+        const seekAndPlayDrawerAudio = async (turnId: string, startMs = 0) => {
+          const url = drawerAudioUrl || (await loadTurnAudioUrl(turnId));
+          if (!url) {
+            setStatusMsg('未找到本轮录音切片');
+            return;
+          }
+          if (!drawerAudioUrl) setDrawerAudioUrl(url);
+          if (drawerAudioRef.current && drawerAudioRef.current.src !== url) {
+            try {
+              drawerAudioRef.current.pause();
+            } catch {}
+            drawerAudioRef.current = null;
+          }
+          let audio = drawerAudioRef.current;
+          if (!audio) {
+            audio = new Audio(url);
+            drawerAudioRef.current = audio;
+            audio.onended = () => {
+              setDrawerAudioPlaying(false);
+              setDrawerAudioTimeMs(null);
+            };
+            audio.onerror = () => {
+              setDrawerAudioPlaying(false);
+              setDrawerAudioTimeMs(null);
+            };
+          }
+          const targetSec = Math.max(0, startMs / 1000);
+          try {
+            if (audio.readyState >= 1) {
+              audio.currentTime = targetSec;
+            } else {
+              audio.onloadedmetadata = () => {
+                try {
+                  audio!.currentTime = targetSec;
+                } catch {}
+              };
+            }
+          } catch {}
+          setDrawerAudioTimeMs(Math.round(targetSec * 1000));
+          try {
+            await audio.play();
+            setDrawerAudioPlaying(true);
+          } catch {
+            setDrawerAudioPlaying(false);
+          }
         };
         const handleToggleDrawerAudio = async () => {
           if (drawerAudioPlaying && drawerAudioRef.current) {
@@ -3438,29 +3614,10 @@ export function SpeakCompanion({
               drawerAudioRef.current.currentTime = 0;
             } catch {}
             setDrawerAudioPlaying(false);
+            setDrawerAudioTimeMs(null);
             return;
           }
-          const url = drawerAudioUrl || (await loadTurnAudioUrl(targetTurn.id));
-          if (!url) {
-            setStatusMsg('未找到本轮录音切片');
-            return;
-          }
-          if (!drawerAudioUrl) setDrawerAudioUrl(url);
-          if (drawerAudioRef.current) {
-            try {
-              drawerAudioRef.current.pause();
-            } catch {}
-          }
-          const audio = new Audio(url);
-          drawerAudioRef.current = audio;
-          audio.onended = () => setDrawerAudioPlaying(false);
-          audio.onerror = () => setDrawerAudioPlaying(false);
-          try {
-            await audio.play();
-            setDrawerAudioPlaying(true);
-          } catch {
-            setDrawerAudioPlaying(false);
-          }
+          await seekAndPlayDrawerAudio(targetTurn.id, 0);
         };
         return (
           <div className="turn-review-backdrop" onClick={closeReviewDrawer}>
@@ -3495,7 +3652,17 @@ export function SpeakCompanion({
                 </div>
               </div>
 
-              <div className="turn-review-original">{targetTurn.text}</div>
+              <FluencyRhythmStrip
+                telemetry={fluencyTelemetry}
+                currentTimeMs={drawerAudioTimeMs}
+                isPlaying={drawerAudioPlaying}
+                onSeekMs={
+                  targetTurn.hasAudio
+                    ? (ms) => void seekAndPlayDrawerAudio(targetTurn.id, ms)
+                    : undefined
+                }
+                showLegend
+              />
 
               {pron && (
                 <div className="turn-pron-block">

@@ -845,6 +845,7 @@ export function createTencentStreamToken({ userId } = {}) {
     timestamp: String(timestamp),
     voice_format: '1',
     voice_id: voiceId,
+    word_info: '2',
   };
   const sortedKeys = Object.keys(params).sort();
   const rawQuery = sortedKeys.map((k) => `${k}=${params[k]}`).join('&');

@@ -89,6 +89,26 @@ export async function saveTurnAudio(turnId: string, wavBytes: Uint8Array): Promi
   }
 }
 
+export async function loadTurnAudioBytes(turnId: string): Promise<Uint8Array | null> {
+  if (!turnId) return null;
+  const db = await openClipsDb();
+  if (!db) return null;
+  try {
+    const clip = await new Promise<StoredClip | null>((resolve) => {
+      const tx = db.transaction(STORE_NAME, 'readonly');
+      const req = tx.objectStore(STORE_NAME).get(turnId);
+      req.onsuccess = () => resolve((req.result as StoredClip | undefined) || null);
+      req.onerror = () => resolve(null);
+    });
+    if (!clip?.wav) return null;
+    return new Uint8Array(clip.wav);
+  } catch {
+    return null;
+  } finally {
+    db.close();
+  }
+}
+
 export async function loadTurnAudioUrl(turnId: string): Promise<string | null> {
   if (!turnId) return null;
   const db = await openClipsDb();

@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { open } from '@tauri-apps/plugin-dialog';
 import { readFile } from '@tauri-apps/plugin-fs';
 import { loadCorpusState, lookupBuiltinWord, saveCorpusState, type Accent } from './corpusService';
+import { type TurnFluencyTelemetry } from './fluencyAnalyzer';
 import {
   bytesToBase64,
   fetchSoeToken,
@@ -191,6 +192,12 @@ export interface TurnReviewData {
   pronunciation?: TurnPronunciationScore | null;
 }
 
+export interface SpeechWordTiming {
+  word: string;
+  startMs: number;
+  endMs: number;
+}
+
 export interface SpeakTurn {
   id: string;
   role: 'user' | 'assistant';
@@ -198,6 +205,7 @@ export interface SpeakTurn {
   timestamp: number;
   hasAudio?: boolean;
   review?: TurnReviewData;
+  fluency?: TurnFluencyTelemetry;
 }
 
 export interface TakeawayItem {
@@ -825,6 +833,7 @@ export interface StreamAsrSession {
   push(pcm16kBytes: Uint8Array): void;
   finish(): Promise<string>;
   cancel(): void;
+  getWordTimings?: () => SpeechWordTiming[];
 }
 
 let cachedStreamToken: StreamAsrToken | null = null;
@@ -921,6 +930,7 @@ export function createStreamAsrSession(opts: {
   let finalText = '';
   let nonFinalText = '';
   const tencentSegments = new Map<number, string>();
+  const tencentWordMap = new Map<number, SpeechWordTiming[]>();
   let lastDisplay = '';
   const pendingChunks: Uint8Array[] = [];
   let finishResolve: (() => void) | null = null;
@@ -1026,7 +1036,12 @@ export function createStreamAsrSession(opts: {
             code?: number;
             message?: string;
             final?: number;
-            result?: { slice_type?: number; index?: number; voice_text_str?: string };
+            result?: {
+              slice_type?: number;
+              index?: number;
+              voice_text_str?: string;
+              word_list?: Array<{ word?: string; start_time?: number; end_time?: number }>;
+            };
           };
           try {
             msg = JSON.parse(String(ev.data || '{}'));
@@ -1043,6 +1058,18 @@ export function createStreamAsrSession(opts: {
             receivedAnyToken = true;
             const segIdx = typeof msg.result.index === 'number' ? msg.result.index : 0;
             tencentSegments.set(segIdx, msg.result.voice_text_str);
+            if (Array.isArray(msg.result.word_list) && msg.result.word_list.length > 0) {
+              const mapped: SpeechWordTiming[] = msg.result.word_list
+                .filter((w) => w && typeof w.word === 'string' && w.word.trim().length > 0)
+                .map((w) => ({
+                  word: String(w.word).trim(),
+                  startMs: Math.max(0, Number(w.start_time) || 0),
+                  endMs: Math.max(0, Number(w.end_time) || 0),
+                }));
+              if (mapped.length > 0) {
+                tencentWordMap.set(segIdx, mapped);
+              }
+            }
             const display = formatDisplay();
             if (display && display !== lastDisplay) {
               lastDisplay = display;
@@ -1168,6 +1195,15 @@ export function createStreamAsrSession(opts: {
       pendingChunks.length = 0;
       resolveFinish();
       closeSocket();
+    },
+    getWordTimings(): SpeechWordTiming[] {
+      const keys = [...tencentWordMap.keys()].sort((a, b) => a - b);
+      const out: SpeechWordTiming[] = [];
+      for (const k of keys) {
+        const list = tencentWordMap.get(k);
+        if (list) out.push(...list);
+      }
+      return out.sort((a, b) => a.startMs - b.startMs);
     },
   };
 }
