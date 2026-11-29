@@ -6292,3 +6292,20 @@ textarea:focus { outline: none; }
 .fluency-sync-banner.active .fluency-sync-dot {
   background: var(--accent);
 }
+.speak-fluency-panel {
+  padding-top: 18px;
+  padding-bottom: 48px;
+}
+.speak-fluency-inner {
+  width: min(920px, 100%);
+  margin: 0 auto;
+}
+.session-rhythm-item.cleared {
+  background: var(--card-bg);
+  box-shadow: inset 0 0 0 1px var(--accent-border);
+}
+.stall-rec-btn.compact-rec {
+  padding: 5px 11px;
+  font-size: 11.5px;
+  font-weight: 500;
+}

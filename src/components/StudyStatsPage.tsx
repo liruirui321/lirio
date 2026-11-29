@@ -10,8 +10,7 @@ import {
   type StudyModule,
 } from '../services/studyTimeService';
 import { StudyHeatmap } from './StudyHeatmap';
-import { FluencyAnalyticsPanel } from './FluencyAnalyticsPanel';
-import { IconChat, IconCorpus, IconHeadphones } from './Icons';
+import { IconChat, IconCorpus, IconHeadphones, IconWave } from './Icons';
 
 type PeriodFilter = 1 | 7 | 30 | 'all';
 type TableRange = 7 | 30 | 'all';
@@ -31,13 +30,12 @@ const TABLE_RANGE_OPTIONS: ReadonlyArray<{ key: TableRange; label: string }> = [
 
 export function StudyStatsPage({
   onJumpModule,
-  onLaunchSpeakDrill,
+  onOpenSpeakFluency,
 }: {
   onJumpModule?: (mod: StudyModule) => void;
-  onLaunchSpeakDrill?: (ctx: { title: string; excerpt: string }) => void;
+  onOpenSpeakFluency?: () => void;
 }) {
   const [studyState, setStudyState] = useState(() => loadStudyTimeState());
-  const [activeTab, setActiveTab] = useState<'time' | 'fluency'>('time');
   const [period, setPeriod] = useState<PeriodFilter>(7);
   const [tableRange, setTableRange] = useState<TableRange>(7);
   const [onlyActive, setOnlyActive] = useState(false);
@@ -117,54 +115,37 @@ export function StudyStatsPage({
       <div className="study-stats-inner">
         <header className="study-stats-header">
           <div className="study-stats-title-group">
-            <h1>{activeTab === 'fluency' ? '口语停顿与语流诊断' : '学习时长统计'}</h1>
-            <p>
-              {activeTab === 'fluency'
-                ? '毫秒级停顿切片 · 卡壳聚类 · 针对性训练建议'
-                : '精听 · 单词 · 口语 每日投入一览'}
-            </p>
+            <h1>学习时长统计</h1>
+            <p>精听 · 单词 · 口语 每日投入一览</p>
           </div>
           <div className="study-stats-header-controls">
-            <div className="seg-pill" role="tablist" aria-label="统计子视图切换">
+            {onOpenSpeakFluency && (
               <button
                 type="button"
-                className={activeTab === 'time' ? 'active' : ''}
-                onClick={() => setActiveTab('time')}
+                className="speak-stats-link-pill"
+                onClick={onOpenSpeakFluency}
+                title="前往对话板块查看口语停顿与语流诊断"
               >
-                学时统计
+                <IconWave size={14} />
+                <span>口语停顿诊断</span>
+                <span aria-hidden="true">›</span>
               </button>
-              <button
-                type="button"
-                className={activeTab === 'fluency' ? 'active' : ''}
-                onClick={() => setActiveTab('fluency')}
-              >
-                语流诊断
-              </button>
-            </div>
-            {activeTab === 'time' && (
-              <div className="seg-pill" role="tablist" aria-label="统计周期切换">
-                {PERIOD_OPTIONS.map((opt) => (
-                  <button
-                    key={String(opt.key)}
-                    type="button"
-                    className={period === opt.key ? 'active' : ''}
-                    onClick={() => setPeriod(opt.key)}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
             )}
+            <div className="seg-pill" role="tablist" aria-label="统计周期切换">
+              {PERIOD_OPTIONS.map((opt) => (
+                <button
+                  key={String(opt.key)}
+                  type="button"
+                  className={period === opt.key ? 'active' : ''}
+                  onClick={() => setPeriod(opt.key)}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
           </div>
         </header>
 
-        {activeTab === 'fluency' ? (
-          <FluencyAnalyticsPanel
-            onJumpModule={onJumpModule}
-            onLaunchSpeakDrill={onLaunchSpeakDrill}
-          />
-        ) : (
-          <>
         <section className="study-kpi-grid" aria-label="学时概览">
           <div className="study-kpi-card">
             <span className="study-kpi-label">今日学时</span>
@@ -352,8 +333,6 @@ export function StudyStatsPage({
             </table>
           </div>
         </section>
-          </>
-        )}
       </div>
     </main>
   );

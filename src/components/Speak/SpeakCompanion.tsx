@@ -8,9 +8,9 @@ import { loadTurnAudioBytes, loadTurnAudioUrl, saveTurnAudio } from '../../servi
 import {
   analyzeTurnFluency,
   backfillSessionFluencyFromAudio,
-  clusterFluencyBottlenecks,
   type TurnFluencyTelemetry,
 } from '../../services/fluencyAnalyzer';
+import { FluencyAnalyticsPanel } from '../FluencyAnalyticsPanel';
 import { FluencyRhythmStrip } from './FluencyRhythmStrip';
 import { CustomSelect, type SelectOption } from '../Corpus/CustomSelect';
 import {
@@ -35,6 +35,7 @@ import {
   IconTrash,
   IconUpload,
   IconVolume,
+  IconWave,
 } from '../Icons';
 import {
   COMPANION_PERSONAS,
@@ -90,7 +91,7 @@ import {
   type UserMemoryProfile,
 } from '../../services/speakService';
 
-type SpeakSubView = 'call' | 'review' | 'library' | 'history';
+type SpeakSubView = 'call' | 'review' | 'library' | 'history' | 'fluency';
 type CallPhase = 'idle' | 'ai_speaking' | 'part2_prep' | 'listening' | 'transcribing' | 'thinking' | 'paused';
 
 const EXAMINER_VOICE_OVERRIDE = {
@@ -110,12 +111,14 @@ export function SpeakCompanion({
   onOpenGlobalSettings,
   onCallActiveChange,
   onOpenStudyStats,
+  openFluencyNonce = 0,
 }: {
   externalContext?: SpeakExternalContext | null;
   onClearExternalContext?: () => void;
   onOpenGlobalSettings?: () => void;
   onCallActiveChange?: (active: boolean) => void;
   onOpenStudyStats?: () => void;
+  openFluencyNonce?: number;
 }) {
   const [persisted, setPersisted] = useState<SpeakPersistedState>(() => loadSpeakState());
   const config = persisted.config;
@@ -176,6 +179,14 @@ export function SpeakCompanion({
   const [inlinePlayTimeMs, setInlinePlayTimeMs] = useState<number | null>(null);
   const inlineAudioRef = useRef<HTMLAudioElement | null>(null);
   const inlineAudioUrlRef = useRef<string | null>(null);
+  const [fluencyScopeInit, setFluencyScopeInit] = useState<'all' | string>('all');
+  const [showAllRhythmTurns, setShowAllRhythmTurns] = useState<boolean>(false);
+  const [reviewRecTurnId, setReviewRecTurnId] = useState<string | null>(null);
+  const [reviewRecSec, setReviewRecSec] = useState<number>(0);
+  const [reviewScoringTurnId, setReviewScoringTurnId] = useState<string | null>(null);
+  const reviewDrillRecorderRef = useRef<VadVoiceRecorder | null>(null);
+  const reviewRecTimerRef = useRef<number | null>(null);
+  const localDrillContextRef = useRef<{ title: string; excerpt: string } | null>(null);
 
   // Push-to-Talk state
   const [pttRecording, setPttRecording] = useState<boolean>(false);
@@ -316,6 +327,13 @@ export function SpeakCompanion({
     mutedRef.current = muted;
     recorderRef.current?.setMuted(muted);
   }, [muted]);
+  useEffect(() => {
+    if (openFluencyNonce > 0 && !callActiveRef.current) {
+      setFluencyScopeInit('all');
+      setSubView('fluency');
+    }
+  }, [openFluencyNonce]);
+
   useEffect(() => {
     warmupLocalTts();
     warmupStreamAsr();
@@ -476,6 +494,12 @@ export function SpeakCompanion({
       }
       recorderRef.current?.cancel();
       shadowRecorderRef.current?.cancel();
+      if (reviewRecTimerRef.current !== null) {
+        window.clearInterval(reviewRecTimerRef.current);
+        reviewRecTimerRef.current = null;
+      }
+      reviewDrillRecorderRef.current?.cancel();
+      reviewDrillRecorderRef.current = null;
       if (drawerAudioRef.current) {
         try {
           drawerAudioRef.current.pause();
@@ -1125,11 +1149,14 @@ export function SpeakCompanion({
       };
 
       try {
+        const drillCtx = localDrillContextRef.current;
         const extCtx = externalContextRef.current;
         const customGuide =
-          speakModeRef.current === 'companion' && extCtx
-            ? `The user just finished intensive listening on "${extCtx.title}". Transcript excerpt:\n${extCtx.excerpt}\nHave a warm, natural 2–3 minute spoken chat about ideas from this listening passage and encourage them to try reusing phrases they heard.`
-            : undefined;
+          speakModeRef.current === 'companion' && drillCtx
+            ? `Targeted Fluency Re-Practice ("${drillCtx.title}"): ${drillCtx.excerpt}\nCoach warmly like a friend in natural spoken English: keep turns brisk, encourage short complete phrases, and praise smooth flow.`
+            : speakModeRef.current === 'companion' && extCtx
+              ? `The user just finished intensive listening on "${extCtx.title}". Transcript excerpt:\n${extCtx.excerpt}\nHave a warm, natural 2–3 minute spoken chat about ideas from this listening passage and encourage them to try reusing phrases they heard.`
+              : undefined;
         const stageTurns = nextTurns.slice(stageStartTurnIdxRef.current);
         const hasNextPart =
           mockQueueRef.current.length > 0 && mockStepRef.current + 1 < mockQueueRef.current.length;
@@ -1370,6 +1397,8 @@ export function SpeakCompanion({
         const linkedP2 =
           qToUse.part === 'part3' ? mockQueueRef.current.find((q) => q.part === 'part2') : undefined;
         opener = buildExaminerOpener(qToUse, linkedP2);
+      } else if (localDrillContextRef.current) {
+        opener = `Hey! Let's do a quick relaxed round on ${localDrillContextRef.current.title.replace(/^重练：/, '')}. Just give me your take in one or two easy sentences—no rush at all!`;
       } else if (externalContextRef.current) {
         opener = `Hey! You just finished listening to ${externalContextRef.current.title}. What stood out to you the most?`;
       } else {
@@ -1408,9 +1437,11 @@ export function SpeakCompanion({
           incognitoRef.current ? EMPTY_USER_MEMORY : memoryRef.current,
           personaRef.current,
           configRef.current.speakLevel || 'L2',
-          externalContextRef.current
-            ? `The user just finished listening to "${externalContextRef.current.title}". Transcript excerpt:\n${externalContextRef.current.excerpt}`
-            : undefined,
+          localDrillContextRef.current
+            ? `Targeted Fluency Re-Practice ("${localDrillContextRef.current.title}"):\n${localDrillContextRef.current.excerpt}`
+            : externalContextRef.current
+              ? `The user just finished listening to "${externalContextRef.current.title}". Transcript excerpt:\n${externalContextRef.current.excerpt}`
+              : undefined,
           configRef.current.autoFluencyCoaching !== false,
         );
         invoke<boolean>('qwen_rt_connect', {
@@ -1853,11 +1884,15 @@ export function SpeakCompanion({
         currentTurns,
         memoryRef.current,
       );
-      const topicTitle = mockPartsLabel
-        ? `全真模考 (${mockPartsLabel})`
-        : modeNow === 'examiner' && questionRef.current
-          ? `${formatIeltsPartLabel(questionRef.current.part)} · ${questionRef.current.topic}`
-          : (SPEAK_TOPICS.find((t) => t.id === topicIdRef.current) || SPEAK_TOPICS[0]).title;
+      const activeDrillTitle = localDrillContextRef.current?.title || '';
+      localDrillContextRef.current = null;
+      const topicTitle = activeDrillTitle
+        ? activeDrillTitle
+        : mockPartsLabel
+          ? `全真模考 (${mockPartsLabel})`
+          : modeNow === 'examiner' && questionRef.current
+            ? `${formatIeltsPartLabel(questionRef.current.part)} · ${questionRef.current.topic}`
+            : (SPEAK_TOPICS.find((t) => t.id === topicIdRef.current) || SPEAK_TOPICS[0]).title;
 
       const resumedId = activeSessionIdRef.current;
       activeSessionIdRef.current = null;
@@ -1973,9 +2008,150 @@ export function SpeakCompanion({
     [inlinePlayTurnId, stopInlinePlay],
   );
 
+  const stopReviewRespeak = useCallback(async () => {
+    if (reviewRecTimerRef.current !== null) {
+      window.clearInterval(reviewRecTimerRef.current);
+      reviewRecTimerRef.current = null;
+    }
+    const rec = reviewDrillRecorderRef.current;
+    reviewDrillRecorderRef.current = null;
+    setReviewRecTurnId(null);
+    setReviewRecSec(0);
+    if (rec) {
+      try {
+        await rec.cancel();
+      } catch {}
+    }
+  }, []);
+
   useEffect(() => {
-    if (subView !== 'review') stopInlinePlay();
-  }, [subView, stopInlinePlay]);
+    setShowAllRhythmTurns(false);
+  }, [activeReview?.id]);
+
+  useEffect(() => {
+    if (subView !== 'review') {
+      stopInlinePlay();
+      void stopReviewRespeak();
+    }
+  }, [subView, stopInlinePlay, stopReviewRespeak]);
+
+  const handleToggleReviewRespeak = useCallback(
+    async (turn: SpeakTurn) => {
+      if (reviewScoringTurnId || !turn.fluency) return;
+      setStatusMsg('');
+      if (reviewRecTurnId === turn.id && reviewDrillRecorderRef.current) {
+        const rec = reviewDrillRecorderRef.current;
+        reviewDrillRecorderRef.current = null;
+        if (reviewRecTimerRef.current !== null) {
+          window.clearInterval(reviewRecTimerRef.current);
+          reviewRecTimerRef.current = null;
+        }
+        setReviewRecTurnId(null);
+        setReviewRecSec(0);
+        setReviewScoringTurnId(turn.id);
+        try {
+          const wav = await rec.forceFinish();
+          if (wav.length < 3200) {
+            setStatusMsg('录音过短，请完整重说这句后再结束。');
+            return;
+          }
+          let spokenText = '';
+          try {
+            spokenText = (await transcribeVoice(wav)).trim();
+          } catch {}
+          const drillSaved = persisted.fluencyDrills?.[turn.id];
+          const refText =
+            spokenText || drillSaved?.smoothText || turn.review?.naturalRewrite || turn.text;
+          const newTelemetry = analyzeTurnFluency(refText, wav);
+          const origPause = turn.fluency.longestPauseMs;
+          const cleared =
+            newTelemetry.wordCount >= 3 &&
+            newTelemetry.blockCount === 0 &&
+            (origPause >= 700
+              ? newTelemetry.longestPauseMs < 550
+              : newTelemetry.hesitationCount + newTelemetry.blockCount === 0);
+
+          const smoothPhrase = drillSaved?.smoothPhrase || turn.review?.vocabItems?.[0]?.phrase;
+          const smoothZh = drillSaved?.smoothZh || turn.review?.vocabItems?.[0]?.zh;
+          updatePersisted((prev) => {
+            const prevRec = prev.fluencyDrills?.[turn.id];
+            const nextBestPause = prevRec?.attempts
+              ? Math.min(prevRec.bestPauseMs, newTelemetry.longestPauseMs)
+              : newTelemetry.longestPauseMs;
+            return {
+              ...prev,
+              memory:
+                cleared && smoothPhrase
+                  ? mergeMemory(prev.memory, { targetPhrases: [smoothPhrase] })
+                  : prev.memory,
+              fluencyDrills: {
+                ...(prev.fluencyDrills || {}),
+                [turn.id]: {
+                  turnId: turn.id,
+                  cleared: Boolean(prevRec?.cleared || cleared),
+                  attempts: (prevRec?.attempts || 0) + 1,
+                  bestPauseMs: nextBestPause,
+                  bestMlr: Math.max(prevRec?.bestMlr || 0, newTelemetry.meanLengthOfRun),
+                  bestWpm: Math.max(prevRec?.bestWpm || 0, newTelemetry.articulationWpm),
+                  lastTelemetry: newTelemetry,
+                  smoothText: prevRec?.smoothText || turn.review?.naturalRewrite || undefined,
+                  smoothPhrase,
+                  smoothZh,
+                  updatedAt: Date.now(),
+                },
+              },
+            };
+          });
+        } catch (e) {
+          setStatusMsg('重说评测失败：' + String(e));
+        } finally {
+          setReviewScoringTurnId(null);
+        }
+        return;
+      }
+
+      stopInlinePlay();
+      await stopReviewRespeak();
+      const rec = new VadVoiceRecorder();
+      reviewDrillRecorderRef.current = rec;
+      setReviewRecTurnId(turn.id);
+      setReviewRecSec(0);
+      const t0 = Date.now();
+      reviewRecTimerRef.current = window.setInterval(() => {
+        setReviewRecSec(Math.floor((Date.now() - t0) / 1000));
+      }, 500);
+      try {
+        await rec.start({
+          silenceMs: 60000,
+          manualMode: true,
+          onLevel: () => {},
+          onSpeechEnd: () => {},
+        });
+      } catch (e) {
+        await stopReviewRespeak();
+        setStatusMsg('无法开启麦克风：' + String(e));
+      }
+    },
+    [
+      reviewScoringTurnId,
+      reviewRecTurnId,
+      persisted.fluencyDrills,
+      stopInlinePlay,
+      stopReviewRespeak,
+      updatePersisted,
+    ],
+  );
+
+  const handleStartFluencyDrill = useCallback(
+    (ctx: { title: string; excerpt: string }) => {
+      localDrillContextRef.current = ctx;
+      setSpeakMode('companion');
+      speakModeRef.current = 'companion';
+      setSubView('call');
+      void handleStartCall('companion');
+    },
+    [handleStartCall],
+  );
 
   useEffect(() => {
     if (!drawerAudioPlaying) return;
@@ -2331,6 +2507,19 @@ export function SpeakCompanion({
               <IconIncognito size={16} />
             </button>
           )}
+          <button
+            type="button"
+            className={`icon-btn${subView === 'fluency' ? ' active' : ''}`}
+            title="语流停顿诊断与脱敏重说"
+            aria-label="语流诊断"
+            disabled={callActive}
+            onClick={() => {
+              setFluencyScopeInit('all');
+              setSubView((v) => (v === 'fluency' ? 'call' : 'fluency'));
+            }}
+          >
+            <IconWave size={16} />
+          </button>
           <button
             type="button"
             className={`icon-btn${subView === 'library' ? ' active' : ''}`}
@@ -3011,10 +3200,24 @@ export function SpeakCompanion({
               ).toFixed(1),
             );
             const maxPause = Math.max(...userTurnsWithFluency.map((t) => t.fluency!.longestPauseMs));
+            const stalledTurns = userTurnsWithFluency.filter(
+              (t) =>
+                t.fluency!.hesitationCount +
+                  t.fluency!.blockCount +
+                  t.fluency!.filledPauseCount >
+                0,
+            );
+            const hasCollapsedCleanTurns =
+              userTurnsWithFluency.length > 4 &&
+              stalledTurns.length > 0 &&
+              stalledTurns.length < userTurnsWithFluency.length;
+            const visibleTurns =
+              hasCollapsedCleanTurns && !showAllRhythmTurns ? stalledTurns : userTurnsWithFluency;
+
             return (
               <div className="session-rhythm-card">
                 <div className="speak-subhead" style={{ marginBottom: 4, flexWrap: 'wrap', gap: 10 }}>
-                  <h3>语流停顿图谱（直观标出每句停顿位置 · 点颜色条或停顿胶囊立即跳听原声）</h3>
+                  <h3>语流停顿图谱（直观标出卡壳位置 · 点停顿胶囊跳听，或原地重说压短停顿）</h3>
                   <div className="fluency-metrics-row compact">
                     <span>均速 <b>{avgWpm > 0 ? `${avgWpm} WPM` : '—'}</b></span>
                     <span>连续词长 <b>{avgMlr} 词</b></span>
@@ -3025,23 +3228,57 @@ export function SpeakCompanion({
                       <span><i className="fluency-dot hesitation" aria-hidden="true" />思考停顿</span>
                       <span><i className="fluency-dot block" aria-hidden="true" />长卡壳</span>
                     </div>
+                    {hasCollapsedCleanTurns && (
+                      <button
+                        type="button"
+                        className={`study-filter-pill${showAllRhythmTurns ? ' active' : ''}`}
+                        onClick={() => setShowAllRhythmTurns((v) => !v)}
+                      >
+                        {showAllRhythmTurns
+                          ? `收起只看卡壳 (${stalledTurns.length})`
+                          : `仅看卡壳 (${stalledTurns.length}) · 展开全部 ${userTurnsWithFluency.length}`}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="study-filter-pill"
+                      onClick={() => {
+                        stopInlinePlay();
+                        setFluencyScopeInit(activeReview.id || 'all');
+                        setSubView('fluency');
+                      }}
+                    >
+                      语流聚类诊断 ›
+                    </button>
                   </div>
                 </div>
                 <div className="session-rhythm-list">
-                  {userTurnsWithFluency.map((t, idx) => {
+                  {visibleTurns.map((t) => {
+                    const realIdx = userTurnsWithFluency.indexOf(t);
                     const fl = t.fluency!;
                     const stallCount = fl.hesitationCount + fl.blockCount + fl.filledPauseCount;
                     const isPlayingThis = inlinePlayTurnId === t.id;
+                    const drillRec = persisted.fluencyDrills?.[t.id];
+                    const isRecThis = reviewRecTurnId === t.id;
+                    const isScoringThis = reviewScoringTurnId === t.id;
                     return (
-                      <div key={t.id} className="session-rhythm-item">
+                      <div
+                        key={t.id}
+                        className={`session-rhythm-item${drillRec?.cleared ? ' cleared' : ''}`}
+                      >
                         <div className="session-rhythm-item-head">
                           <div className="session-rhythm-item-left">
-                            <span className="session-rhythm-idx">R{idx + 1}</span>
+                            <span className="session-rhythm-idx">R{realIdx + 1}</span>
                             <span className="session-rhythm-meta">
                               {stallCount > 0
                                 ? `${stallCount} 处停顿 · 最长 ${(fl.longestPauseMs / 1000).toFixed(1)}s · 连续词长 ${fl.meanLengthOfRun} 词`
                                 : `流畅 · 连续词长 ${fl.meanLengthOfRun} 词`}
                             </span>
+                            {drillRec?.cleared && (
+                              <span className="stall-drill-badge cleared">
+                                已攻克 · {(drillRec.bestPauseMs / 1000).toFixed(1)}s
+                              </span>
+                            )}
                           </div>
                           <div className="session-rhythm-item-actions">
                             {t.hasAudio && (
@@ -3053,6 +3290,28 @@ export function SpeakCompanion({
                                 onClick={() => void playInlineTurnAt(t.id, 0, true)}
                               >
                                 {isPlayingThis ? <IconStop size={14} /> : <IconVolume size={14} />}
+                              </button>
+                            )}
+                            {stallCount > 0 && (
+                              <button
+                                type="button"
+                                className={`stall-rec-btn compact-rec${isRecThis ? ' recording' : ''}`}
+                                disabled={
+                                  Boolean(reviewScoringTurnId) ||
+                                  (Boolean(reviewRecTurnId) && !isRecThis)
+                                }
+                                onClick={() => void handleToggleReviewRespeak(t)}
+                              >
+                                {isRecThis ? <IconStop size={13} /> : <IconMic size={13} />}
+                                <span>
+                                  {isScoringThis
+                                    ? '检测停顿…'
+                                    : isRecThis
+                                      ? `说完测停顿 ${reviewRecSec}s`
+                                      : drillRec?.attempts
+                                        ? '再重说'
+                                        : '原地重说'}
+                                </span>
                               </button>
                             )}
                             <button
@@ -3074,6 +3333,19 @@ export function SpeakCompanion({
                           isPlaying={isPlayingThis}
                           onSeekMs={t.hasAudio ? (ms) => void playInlineTurnAt(t.id, ms) : undefined}
                         />
+                        {drillRec?.lastTelemetry && (
+                          <div className="stall-drill-result">
+                            <div className="stall-drill-result-meta">
+                              <span>
+                                第 {drillRec.attempts} 次重说 · 最长停顿{' '}
+                                <b>{(drillRec.lastTelemetry.longestPauseMs / 1000).toFixed(1)}s</b> · 连续词长{' '}
+                                <b>{drillRec.lastTelemetry.meanLengthOfRun} 词</b>
+                                {drillRec.cleared ? ' · 已压进 0.5s 内' : ' · 目标压至 <0.5s'}
+                              </span>
+                            </div>
+                            <FluencyRhythmStrip telemetry={drillRec.lastTelemetry} compact />
+                          </div>
+                        )}
                       </div>
                     );
                   })}
@@ -3559,38 +3831,6 @@ export function SpeakCompanion({
                 ))}
 
                 {(() => {
-                  const fluencyReport = clusterFluencyBottlenecks(persisted.sessions);
-                  const autoCoaching = config.autoFluencyCoaching !== false;
-                  if (fluencyReport.analyzedTurns === 0) return null;
-                  const topFocus = fluencyReport.clusters.slice(0, 2).map((c) => c.label).join(' · ');
-                  return (
-                    <div className={`fluency-sync-banner memory-wide${autoCoaching ? ' active' : ''}`}>
-                      <span className="fluency-sync-dot" aria-hidden="true" />
-                      <span className="fluency-sync-copy">
-                        {autoCoaching
-                          ? `当前语音助手自动带练重点：${topFocus || '整体流利度维持'}（基于近 ${fluencyReport.analyzedTurns} 轮语流诊断）`
-                          : '语音助手自适应带练已暂停'}
-                      </span>
-                      <button
-                        type="button"
-                        className={`study-filter-pill${autoCoaching ? ' active' : ''}`}
-                        onClick={() =>
-                          updatePersisted((prev) => ({
-                            ...prev,
-                            config: {
-                              ...prev.config,
-                              autoFluencyCoaching: !autoCoaching,
-                            },
-                          }))
-                        }
-                      >
-                        {autoCoaching ? '自动带练：开' : '自动带练：关'}
-                      </button>
-                    </div>
-                  );
-                })()}
-
-                {(() => {
                   const wordMistakes = getTopWordMistakesForSpeak(8);
                   return (
                     <div className="memory-section memory-section-wide">
@@ -3620,6 +3860,30 @@ export function SpeakCompanion({
               </div>
             </>
           )}
+        </div>
+      )}
+
+      {/* VIEW 5: Dedicated Oral Fluency Diagnosis & Respeak Micro-Drills */}
+      {subView === 'fluency' && (
+        <div className="corpus-panel speak-fluency-panel">
+          <div className="speak-subhead" style={{ maxWidth: 920, margin: '0 auto 14px' }}>
+            <div>
+              <h3>口语停顿与语流诊断</h3>
+              <p className="study-section-meta" style={{ marginTop: 2 }}>
+                毫秒级停顿聚类 · 原句脱敏重说 · 弱点自动同步给语音助手
+              </p>
+            </div>
+            <button className="icon-btn" title="返回" aria-label="返回" onClick={() => setSubView('call')}>
+              <IconClose size={15} />
+            </button>
+          </div>
+          <div className="speak-fluency-inner">
+            <FluencyAnalyticsPanel
+              initialScopeSessionId={fluencyScopeInit}
+              onBackToCall={() => setSubView('call')}
+              onStartLiveDrill={handleStartFluencyDrill}
+            />
+          </div>
         </div>
       )}
 

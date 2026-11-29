@@ -21,7 +21,6 @@ import {
   synthesizeSpeech,
   transcribeVoice,
 } from '../services/speakService';
-import { type StudyModule } from '../services/studyTimeService';
 import { loadTurnAudioUrl } from '../services/turnAudioStore';
 import { CustomSelect } from './Corpus/CustomSelect';
 import { FluencyRhythmStrip } from './Speak/FluencyRhythmStrip';
@@ -36,15 +35,21 @@ import {
 } from './Icons';
 
 export function FluencyAnalyticsPanel({
-  onJumpModule,
-  onLaunchSpeakDrill,
+  initialScopeSessionId = 'all',
+  onStartLiveDrill,
+  onBackToCall,
 }: {
-  onJumpModule?: (mod: StudyModule) => void;
-  onLaunchSpeakDrill?: (ctx: { title: string; excerpt: string }) => void;
+  initialScopeSessionId?: 'all' | string;
+  onStartLiveDrill?: (ctx: { title: string; excerpt: string }) => void;
+  onBackToCall?: () => void;
 }) {
   const [persisted, setPersisted] = useState(() => loadSpeakState());
   const [backfilling, setBackfilling] = useState(false);
-  const [scopeSessionId, setScopeSessionId] = useState<'all' | string>('all');
+  const [scopeSessionId, setScopeSessionId] = useState<'all' | string>(initialScopeSessionId);
+
+  useEffect(() => {
+    setScopeSessionId(initialScopeSessionId || 'all');
+  }, [initialScopeSessionId]);
   const [expandedCause, setExpandedCause] = useState<PauseRootCause | null>(null);
   const [playingKey, setPlayingKey] = useState<string | null>(null);
   const [recordingTurnId, setRecordingTurnId] = useState<string | null>(null);
@@ -389,7 +394,7 @@ export function FluencyAnalyticsPanel({
           <button
             type="button"
             className="primary"
-            onClick={() => onJumpModule?.('speak')}
+            onClick={() => onBackToCall?.()}
           >
             <IconChat size={15} />
             <span>去练一轮口语</span>
@@ -565,9 +570,9 @@ export function FluencyAnalyticsPanel({
                         type="button"
                         className="study-filter-pill"
                         onClick={() =>
-                          onLaunchSpeakDrill?.({
+                          onStartLiveDrill?.({
                             title: `重练：${hp.topicTitle}`,
-                            excerpt: `刚才我在「${hp.topicTitle}」上卡壳频率较高（主要瓶颈：${getPauseRootCauseMeta(hp.topCause).label}），请陪我用更短小自然的句子重练 3 轮。`,
+                            excerpt: `刚才用户在「${hp.topicTitle}」上卡壳频率较高（主要瓶颈：${getPauseRootCauseMeta(hp.topCause).label}），请陪用户用更短小自然的句子轻松重练 3 轮，多给正向节奏引导。`,
                           })
                         }
                       >

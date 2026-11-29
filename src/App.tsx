@@ -157,6 +157,7 @@ export default function App() {
   const [micBusy, setMicBusy] = useState(false);
   const [micError, setMicError] = useState('');
   const [speakCallActive, setSpeakCallActive] = useState(false);
+  const [speakFluencyNonce, setSpeakFluencyNonce] = useState(0);
   const [studyTick, setStudyTick] = useState(0);
   const lastUserActivityRef = useRef<number>(Date.now());
   const prevHubRef = useRef<Exclude<HubSection, 'stats'>>('home');
@@ -1333,6 +1334,7 @@ export default function App() {
           }}
           onCallActiveChange={setSpeakCallActive}
           onOpenStudyStats={toggleStatsSubpage}
+          openFluencyNonce={speakFluencyNonce}
         />
       )}
 
@@ -1343,8 +1345,8 @@ export default function App() {
             if (mod === 'listening') void handleEnterListening(true);
             else setHub(mod);
           }}
-          onLaunchSpeakDrill={(ctx) => {
-            setSpeakContext(ctx);
+          onOpenSpeakFluency={() => {
+            setSpeakFluencyNonce((n) => n + 1);
             setHub('speak');
           }}
         />
