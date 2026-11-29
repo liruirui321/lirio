@@ -28,7 +28,7 @@ mod native {
     const MAX_PHONEME_WINDOW: usize = 500;
     const SAMPLE_RATE: u32 = 24_000;
 
-    pub(crate) struct KokoroEngine {
+    pub struct KokoroEngine {
         session: Session,
         g2p_us: G2P,
         g2p_gb: G2P,
@@ -591,11 +591,11 @@ mod native {
         out
     }
 
-    fn ort_env() -> Result<&'static ort::environment::Environment, String> {
+    pub(crate) fn ort_env() -> Result<&'static ort::environment::Environment, String> {
         static ENV: OnceLock<Result<ort::environment::Environment, String>> = OnceLock::new();
         match ENV.get_or_init(|| {
             ort::init()
-                .with_name("lirio-kokoro")
+                .with_name("lirio-ort")
                 .build()
                 .map_err(|e| format!("初始化 ONNX Runtime 环境失败：{e}"))
         }) {
@@ -814,6 +814,21 @@ mod native {
             warmed: false,
         })
     }
+}
+
+#[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
+pub(crate) fn shared_ort_env() -> Result<&'static ort::environment::Environment, String> {
+    native::ort_env()
+}
+
+#[cfg(all(test, not(all(target_os = "macos", target_arch = "x86_64"))))]
+pub(crate) fn test_init_from_dir(dir: &std::path::Path) -> Result<native::KokoroEngine, String> {
+    native::test_init_from_dir(dir)
+}
+
+#[cfg(all(test, not(all(target_os = "macos", target_arch = "x86_64"))))]
+pub(crate) fn test_infer_english(engine: &mut native::KokoroEngine, text: &str) -> Vec<f32> {
+    native::infer_engine(engine, text, "af_heart", "en-us").expect("kokoro infer")
 }
 
 #[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]

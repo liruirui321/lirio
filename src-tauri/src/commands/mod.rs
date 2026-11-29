@@ -12,3 +12,4 @@ pub mod qwen_realtime;
 pub mod speak;
 pub mod state;
 pub mod net;
+pub mod vad;

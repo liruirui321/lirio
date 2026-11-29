@@ -40,7 +40,8 @@
     },
     "resources": [
       "resources/asr/*",
-      "resources/tts/*"
+      "resources/tts/*",
+      "resources/vad/*"
     ]
   },
   "plugins": {

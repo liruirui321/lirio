@@ -42,6 +42,8 @@ pub fn run() {
             commands::speak::speak_chat_local,
             commands::speak::speak_tts,
             commands::speak::speak_warmup_tts,
+            commands::vad::silero_vad_reset,
+            commands::vad::silero_vad_process,
             commands::qwen_realtime::qwen_rt_connect,
             commands::qwen_realtime::qwen_rt_append_audio,
             commands::qwen_realtime::qwen_rt_commit,

@@ -1231,6 +1231,10 @@ export class VadVoiceRecorder {
   private paused = false;
   private manualMode = false;
   private noiseFloor = 0.006;
+  private useSilero = false;
+  private vadQueue: Promise<void> = Promise.resolve();
+  private vadPendingCount = 0;
+  private vadSessionToken = 0;
   private pcmStreamChunks: Uint8Array[] = [];
   private pcmStreamBytes = 0;
   private onAudioChunk?: (pcm16kBytes: Uint8Array) => void;
@@ -1296,6 +1300,13 @@ export class VadVoiceRecorder {
     this.speechStartedAt = this.manualMode ? Date.now() : 0;
     this.lastVoiceAt = this.manualMode ? Date.now() : 0;
     this.noiseFloor = 0.006;
+    this.vadSessionToken += 1;
+    const sessionToken = this.vadSessionToken;
+    this.vadQueue = Promise.resolve();
+    this.vadPendingCount = 0;
+    this.useSilero = !this.manualMode
+      ? await invoke<boolean>('silero_vad_reset').catch(() => false)
+      : false;
     this.pcmStreamChunks = [];
     this.pcmStreamBytes = 0;
     this.onAudioChunk = opts.onAudioChunk;
@@ -1337,6 +1348,63 @@ export class VadVoiceRecorder {
         this.appendPcmSampleChunk(copy);
         return;
       }
+
+      if (this.useSilero) {
+        if (!this.heardSpeech) {
+          this.preRoll.push(copy);
+          if (this.preRoll.length > 8) this.preRoll.shift();
+        } else {
+          this.chunks.push(copy);
+          this.appendPcmSampleChunk(copy);
+        }
+
+        if (this.vadPendingCount < 4) {
+          const pcm16k = downsampleFloatToPcm16k(copy, this.inputRate);
+          if (pcm16k.length > 0) {
+            this.vadPendingCount += 1;
+            const b64 = bytesToBase64(pcm16k);
+            this.vadQueue = this.vadQueue.then(async () => {
+              try {
+                if (this.finished || sessionToken !== this.vadSessionToken || !this.useSilero) {
+                  return;
+                }
+                const prob = await invoke<number>('silero_vad_process', { pcmBase64: b64 });
+                if (this.finished || sessionToken !== this.vadSessionToken) return;
+
+                const now = Date.now();
+                const START_PROB = 0.50;
+                const CONTINUE_PROB = 0.35;
+
+                if (!this.heardSpeech) {
+                  if (prob >= START_PROB) {
+                    this.heardSpeech = true;
+                    this.speechStartedAt = now;
+                    this.lastVoiceAt = now;
+                    const opening = this.preRoll;
+                    this.preRoll = [];
+                    this.chunks.push(...opening);
+                    opts.onSpeechDetected?.();
+                    for (const pr of opening) this.appendPcmSampleChunk(pr);
+                  }
+                } else {
+                  if (prob >= CONTINUE_PROB) {
+                    this.lastVoiceAt = now;
+                  } else if (now - this.speechStartedAt >= minSpeechMs && now - this.lastVoiceAt >= opts.silenceMs) {
+                    void this.finishAndEmit(opts.onSpeechEnd);
+                  }
+                }
+              } catch {
+                // Seamless runtime fallback to RMS threshold if ONNX invocation fails
+                this.useSilero = false;
+              } finally {
+                this.vadPendingCount = Math.max(0, this.vadPendingCount - 1);
+              }
+            });
+          }
+        }
+        return;
+      }
+
       const now = Date.now();
       const startThreshold = Math.max(0.014, this.noiseFloor * 2.6);
       const continueThreshold = Math.max(0.010, this.noiseFloor * 1.9);
@@ -1420,6 +1488,10 @@ export class VadVoiceRecorder {
     this.ctx = null;
     this.chunks = [];
     this.preRoll = [];
+    this.vadSessionToken += 1;
+    this.vadPendingCount = 0;
+    this.vadQueue = Promise.resolve();
+    this.useSilero = false;
     this.pcmStreamChunks = [];
     this.pcmStreamBytes = 0;
     this.onAudioChunk = undefined;
@@ -1465,6 +1537,7 @@ export function warmupLocalTts(): void {
   if (didWarmLocalTts) return;
   didWarmLocalTts = true;
   void invoke('speak_warmup_tts').catch(() => {});
+  void invoke('silero_vad_reset').catch(() => {});
 }
 
 interface TtsResult {
