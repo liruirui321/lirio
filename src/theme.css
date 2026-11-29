@@ -5034,6 +5034,10 @@ textarea:focus { outline: none; }
 .seg-pill.compact-seg button {
   padding: 4px 10px;
   font-size: 11.5px;
+  white-space: nowrap;
+}
+.speak-top-actions .seg-pill.compact-seg {
+  margin-right: 4px;
 }
 .ptt-bar {
   flex: 1;
@@ -5041,17 +5045,42 @@ textarea:focus { outline: none; }
   display: flex;
   align-items: center;
 }
-.ptt-hold-wrap,
-.ptt-locked-row {
+.ptt-phone-bar {
+  margin-top: 12px;
+  width: min(360px, 100%);
+  display: flex;
+  justify-content: center;
+}
+.ptt-active-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   width: 100%;
+  min-height: 38px;
+  padding: 3px 6px 3px 12px;
+  border-radius: 999px;
+  background: var(--surface-2);
 }
-.ptt-hold-btn {
+.ptt-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--danger);
+  flex-shrink: 0;
+  animation: pttPulse 1.4s ease-out infinite;
+}
+.ptt-live-dot.paused {
+  background: var(--muted);
+  animation: none;
+}
+@keyframes pttPulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.84); }
+}
+.ptt-toggle-btn {
   flex: 1;
   min-height: 38px;
-  padding: 8px 14px;
+  padding: 8px 16px;
   border-radius: 999px;
   border: 0;
   background: var(--surface-2);
@@ -5062,19 +5091,21 @@ textarea:focus { outline: none; }
   align-items: center;
   justify-content: center;
   gap: 7px;
+  white-space: nowrap;
   cursor: pointer;
   user-select: none;
-  touch-action: none;
-  transition: background .16s ease, transform .14s cubic-bezier(0.23, 1, 0.32, 1);
+  transition: background .16s cubic-bezier(0.23, 1, 0.32, 1), color .16s ease, transform .14s cubic-bezier(0.23, 1, 0.32, 1);
 }
-.ptt-hold-btn.active {
-  background: var(--primary-bg);
-  color: var(--primary-text);
+.ptt-toggle-btn:hover:not(:disabled) {
+  background: var(--accent-soft);
+  color: var(--accent-bright);
+}
+.ptt-toggle-btn:active:not(:disabled) {
   transform: scale(0.985);
 }
-.ptt-hold-btn.cancelling {
-  background: var(--danger);
-  color: #fff;
+.ptt-toggle-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 .ptt-action-btn,
 .ptt-send-btn {
@@ -5086,6 +5117,8 @@ textarea:focus { outline: none; }
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
   background: var(--surface-2);
   color: var(--text);
@@ -5117,6 +5150,7 @@ textarea:focus { outline: none; }
   font-size: 12px;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
+  min-width: 34px;
   padding: 0 4px;
 }
 

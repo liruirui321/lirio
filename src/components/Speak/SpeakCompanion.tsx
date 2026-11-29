@@ -158,7 +158,6 @@ export function SpeakCompanion({
   const [callPaused, setCallPaused] = useState<boolean>(false);
   const [callPhase, setCallPhase] = useState<CallPhase>('idle');
   const [liveUserText, setLiveUserText] = useState<string>('');
-  const [muted, setMuted] = useState<boolean>(false);
   const [micLevel, setMicLevel] = useState<number>(0);
   const [heardVoice, setHeardVoice] = useState<boolean>(false);
   const [turns, setTurns] = useState<SpeakTurn[]>([]);
@@ -188,11 +187,9 @@ export function SpeakCompanion({
   const reviewRecTimerRef = useRef<number | null>(null);
   const localDrillContextRef = useRef<{ title: string; excerpt: string } | null>(null);
 
-  // Push-to-Talk state
+  // Click-to-Talk state
   const [pttRecording, setPttRecording] = useState<boolean>(false);
-  const [pttLocked, setPttLocked] = useState<boolean>(false);
   const [pttPaused, setPttPaused] = useState<boolean>(false);
-  const [pttCancelling, setPttCancelling] = useState<boolean>(false);
   const [pttSeconds, setPttSeconds] = useState<number>(0);
   const [pttPreviewPlaying, setPttPreviewPlaying] = useState<boolean>(false);
 
@@ -272,16 +269,13 @@ export function SpeakCompanion({
   const latestCompanionSessionRef = useRef<SpeakSessionRecord | null>(latestCompanionSession);
   const questionRef = useRef<IeltsQuestionItem | undefined>(activeQuestion);
   const part2DoneRef = useRef<boolean>(part2MonologueDone);
-  const mutedRef = useRef<boolean>(muted);
   const callPausedRef = useRef<boolean>(callPaused);
   const recorderRef = useRef<VadVoiceRecorder | null>(null);
   const streamSessionRef = useRef<StreamAsrSession | null>(null);
   const shadowRecorderRef = useRef<VadVoiceRecorder | null>(null);
   const inputModeRef = useRef<'vad' | 'ptt'>(inputMode);
   const pttTimerRef = useRef<number | null>(null);
-  const pttStartXYRef = useRef<{ x: number; y: number } | null>(null);
-  const pttCancellingRef = useRef<boolean>(false);
-  const pttLockedRef = useRef<boolean>(false);
+  const pttPausedRef = useRef<boolean>(false);
   const pttPreviewAudioRef = useRef<HTMLAudioElement | null>(null);
   const qwenActiveRef = useRef<boolean>(false);
   const qwenPlayerRef = useRef<QwenRealtimeAudioPlayer | null>(null);
@@ -310,8 +304,7 @@ export function SpeakCompanion({
   useEffect(() => { personaRef.current = activePersona; }, [activePersona]);
   useEffect(() => { incognitoRef.current = incognito; }, [incognito]);
   useEffect(() => { inputModeRef.current = inputMode; }, [inputMode]);
-  useEffect(() => { pttCancellingRef.current = pttCancelling; }, [pttCancelling]);
-  useEffect(() => { pttLockedRef.current = pttLocked; }, [pttLocked]);
+  useEffect(() => { pttPausedRef.current = pttPaused; }, [pttPaused]);
   useEffect(() => { latestCompanionSessionRef.current = latestCompanionSession; }, [latestCompanionSession]);
   useEffect(() => { questionRef.current = activeQuestion; }, [activeQuestion]);
   useEffect(() => { part2DoneRef.current = part2MonologueDone; }, [part2MonologueDone]);
@@ -323,10 +316,6 @@ export function SpeakCompanion({
       setSubView('call');
     }
   }, [externalContext]);
-  useEffect(() => {
-    mutedRef.current = muted;
-    recorderRef.current?.setMuted(muted);
-  }, [muted]);
   useEffect(() => {
     if (openFluencyNonce > 0 && !callActiveRef.current) {
       setFluencyScopeInit('all');
@@ -404,9 +393,8 @@ export function SpeakCompanion({
     }
     setPttPreviewPlaying(false);
     setPttRecording(false);
-    setPttLocked(false);
+    pttPausedRef.current = false;
     setPttPaused(false);
-    setPttCancelling(false);
     setPttSeconds(0);
     setMicLevel(0);
     setHeardVoice(false);
@@ -710,7 +698,7 @@ export function SpeakCompanion({
     setHeardVoice(false);
     setMicLevel(0);
 
-    // In Push-to-Talk mode, arm phase cleanly and wait for user hold/Space rather than auto-opening mic
+    // In Click-to-Talk mode, arm phase cleanly and wait for user click/Space rather than auto-opening mic
     if (inputModeRef.current === 'ptt') {
       return;
     }
@@ -727,7 +715,6 @@ export function SpeakCompanion({
         : Math.min(configRef.current.silenceMs || 950, 950);
 
     const rec = new VadVoiceRecorder();
-    rec.setMuted(mutedRef.current);
     recorderRef.current = rec;
     streamSessionRef.current?.cancel();
     streamSessionRef.current = null;
@@ -805,8 +792,7 @@ export function SpeakCompanion({
       void invoke('qwen_rt_cancel').catch(() => {});
     }
     setCallPhase('listening');
-    setPttCancelling(false);
-    setPttLocked(false);
+    pttPausedRef.current = false;
     setPttPaused(false);
     setPttSeconds(0);
     setPttRecording(true);
@@ -814,13 +800,13 @@ export function SpeakCompanion({
     setHeardVoice(true);
 
     if (pttTimerRef.current !== null) window.clearInterval(pttTimerRef.current);
-    const t0 = Date.now();
     pttTimerRef.current = window.setInterval(() => {
-      setPttSeconds(Math.floor((Date.now() - t0) / 1000));
-    }, 500);
+      if (!pttPausedRef.current) {
+        setPttSeconds((s) => s + 1);
+      }
+    }, 1000);
 
     const rec = new VadVoiceRecorder();
-    rec.setMuted(mutedRef.current);
     recorderRef.current = rec;
     streamSessionRef.current?.cancel();
     streamSessionRef.current = null;
@@ -881,9 +867,8 @@ export function SpeakCompanion({
     }
     setPttPreviewPlaying(false);
     setPttRecording(false);
-    setPttLocked(false);
+    pttPausedRef.current = false;
     setPttPaused(false);
-    setPttCancelling(false);
     setPttSeconds(0);
     setMicLevel(0);
     setHeardVoice(false);
@@ -1700,7 +1685,11 @@ export function SpeakCompanion({
       stopAudio();
       qwenPlayerRef.current?.stop();
       if (qwenActiveRef.current) void invoke('qwen_rt_cancel').catch(() => {});
-      beginListeningTurn();
+      if (inputModeRef.current === 'ptt') {
+        await startPttRecording();
+      } else {
+        beginListeningTurn();
+      }
     } else if (callPhase === 'listening' && inputModeRef.current === 'ptt') {
       if (recorderRef.current) {
         await commitPttRecording();
@@ -1731,7 +1720,7 @@ export function SpeakCompanion({
         if (callActiveRef.current && !callPausedRef.current) beginListeningTurn();
       }
     }
-  }, [callPhase, examLaunchMode, drawnSet, activeDeck, activeQuestion, handleStartFullMock, handleStartCall, handleTogglePause, handleSkipPart2Prep, stopAudio, beginListeningTurn, processUserTurnInCall]);
+  }, [callPhase, examLaunchMode, drawnSet, activeDeck, activeQuestion, handleStartFullMock, handleStartCall, handleTogglePause, handleSkipPart2Prep, stopAudio, beginListeningTurn, startPttRecording, commitPttRecording, transcribeWithActiveStream, processUserTurnInCall]);
 
   useEffect(() => {
     handleOrbTapRef.current = () => {
@@ -1739,11 +1728,10 @@ export function SpeakCompanion({
     };
   }, [handleOrbTap]);
 
-  // Global Space key shortcut during active call: instant barge-in or turn finish
+  // Global Space / Esc shortcut during active call: instant barge-in or Click-to-Talk toggle
   useEffect(() => {
     if (subView !== 'call' || !callActive) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.code !== 'Space' || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
       const el = document.activeElement as HTMLElement | null;
       if (
         el &&
@@ -1754,30 +1742,32 @@ export function SpeakCompanion({
       ) {
         return;
       }
+      if (e.code === 'Escape' && inputModeRef.current === 'ptt' && pttRecording) {
+        e.preventDefault();
+        void cancelPttRecording();
+        return;
+      }
+      if (e.code !== 'Space' || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
       if (callPhase === 'ai_speaking' || callPhase === 'part2_prep') {
         e.preventDefault();
         handleOrbTapRef.current();
       } else if (callPhase === 'listening' && inputModeRef.current !== 'ptt') {
         e.preventDefault();
         handleOrbTapRef.current();
-      } else if (callPhase === 'listening' && inputModeRef.current === 'ptt' && !pttRecording) {
+      } else if (callPhase === 'listening' && inputModeRef.current === 'ptt') {
         e.preventDefault();
-        void startPttRecording();
-      }
-    };
-    const onKeyUp = (e: KeyboardEvent) => {
-      if (e.code === 'Space' && inputModeRef.current === 'ptt' && pttRecording && !pttLockedRef.current) {
-        e.preventDefault();
-        void commitPttRecording();
+        if (pttRecording) {
+          void commitPttRecording();
+        } else {
+          void startPttRecording();
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
-    window.addEventListener('keyup', onKeyUp);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
-      window.removeEventListener('keyup', onKeyUp);
     };
-  }, [subView, callActive, callPhase, pttRecording, startPttRecording, commitPttRecording]);
+  }, [subView, callActive, callPhase, pttRecording, startPttRecording, commitPttRecording, cancelPttRecording]);
 
   const handleResumeSession = useCallback(
     async (session: SpeakSessionRecord) => {
@@ -2349,10 +2339,14 @@ export function SpeakCompanion({
       : callPhase === 'part2_prep'
         ? `Cue Card 准备中 · ${part2PrepLeft}s（点光球提前开讲）`
         : callPhase === 'listening'
-          ? muted
-            ? '麦克风已静音'
-            : speakMode === 'examiner' && activeQuestion?.part === 'part2' && !part2MonologueDone
-              ? `Part 2 作答中 · ${Math.floor(part2TalkSec / 60)}:${String(part2TalkSec % 60).padStart(2, '0')} / 2:00`
+          ? speakMode === 'examiner' && activeQuestion?.part === 'part2' && !part2MonologueDone
+            ? `Part 2 作答中 · ${Math.floor(part2TalkSec / 60)}:${String(part2TalkSec % 60).padStart(2, '0')} / 2:00`
+            : inputMode === 'ptt'
+              ? pttRecording
+                ? pttPaused
+                  ? '录音已暂停 · 点继续或发送'
+                  : '正在录音… 点发送或按空格结束'
+                : '点击说话或按空格开讲'
               : heardVoice
                 ? '正在聆听…'
                 : speakMode === 'examiner'
@@ -2494,62 +2488,109 @@ export function SpeakCompanion({
         )}
 
         <div className="speak-top-actions">
-          {speakMode === 'companion' && (
+          {subView === 'call' && (
+            <div className="seg-pill compact-seg" role="group" aria-label="收音方式">
+              <button
+                type="button"
+                className={inputMode === 'vad' ? 'active' : ''}
+                title="自动检测停顿免手持"
+                onClick={() => {
+                  if (pttRecording) void cancelPttRecording();
+                  inputModeRef.current = 'vad';
+                  updatePersisted((prev) => ({ ...prev, inputMode: 'vad' }));
+                  if (callActiveRef.current && !callPausedRef.current && callPhase === 'listening') {
+                    window.setTimeout(() => void beginListeningTurn(), 40);
+                  }
+                }}
+              >
+                免手持
+              </button>
+              <button
+                type="button"
+                className={inputMode === 'ptt' ? 'active' : ''}
+                title="点击开始/结束说话、不抢话"
+                onClick={() => {
+                  inputModeRef.current = 'ptt';
+                  updatePersisted((prev) => ({ ...prev, inputMode: 'ptt' }));
+                  if (callActiveRef.current) {
+                    void stopRecorder();
+                  }
+                }}
+              >
+                点击说
+              </button>
+            </div>
+          )}
+          {callActive ? (
             <button
               type="button"
-              className={`icon-btn${incognito ? ' incognito-on' : ''}`}
-              title={incognito ? '无痕模式已开启：不读取记忆，结束不写入历史' : '无痕对话（不写入记忆与历史）'}
-              aria-label="无痕对话开关"
-              aria-pressed={incognito}
-              disabled={callActive}
-              onClick={() => setIncognito((v) => !v)}
+              className="icon-btn"
+              title={callViewMode === 'phone' ? '切换到聊天气泡模式' : '切换到电话模式'}
+              aria-label={callViewMode === 'phone' ? '切换到聊天气泡模式' : '切换到电话模式'}
+              onClick={() =>
+                updatePersisted((prev) => ({
+                  ...prev,
+                  callViewMode: callViewMode === 'phone' ? 'chat' : 'phone',
+                }))
+              }
             >
-              <IconIncognito size={16} />
+              {callViewMode === 'phone' ? <IconChat size={16} /> : <IconPhone size={16} />}
             </button>
+          ) : (
+            <>
+              {speakMode === 'companion' && (
+                <button
+                  type="button"
+                  className={`icon-btn${incognito ? ' incognito-on' : ''}`}
+                  title={incognito ? '无痕模式已开启：不读取记忆，结束不写入历史' : '无痕对话（不写入记忆与历史）'}
+                  aria-label="无痕对话开关"
+                  aria-pressed={incognito}
+                  onClick={() => setIncognito((v) => !v)}
+                >
+                  <IconIncognito size={16} />
+                </button>
+              )}
+              <button
+                type="button"
+                className={`icon-btn${subView === 'fluency' ? ' active' : ''}`}
+                title="语流停顿诊断与脱敏重说"
+                aria-label="语流诊断"
+                onClick={() => {
+                  setFluencyScopeInit('all');
+                  setSubView((v) => (v === 'fluency' ? 'call' : 'fluency'));
+                }}
+              >
+                <IconWave size={16} />
+              </button>
+              <button
+                type="button"
+                className={`icon-btn${subView === 'library' ? ' active' : ''}`}
+                title="雅思题单与个人记忆"
+                aria-label="题单与记忆"
+                onClick={() => setSubView((v) => (v === 'library' ? 'call' : 'library'))}
+              >
+                <IconClipboard size={16} />
+              </button>
+              <button
+                type="button"
+                className={`icon-btn${subView === 'history' || subView === 'review' ? ' active' : ''}`}
+                title="复盘与模考记录"
+                aria-label="复盘记录"
+                onClick={() => setSubView((v) => (v === 'history' ? 'call' : 'history'))}
+              >
+                <IconBookmark size={16} />
+              </button>
+              <button
+                type="button"
+                className="icon-btn"
+                title="设置"
+                aria-label="设置"
+                onClick={() => onOpenGlobalSettings?.()}
+              >
+                <IconSettings size={16} />
+              </button>
+            </>
           )}
-          <button
-            type="button"
-            className={`icon-btn${subView === 'fluency' ? ' active' : ''}`}
-            title="语流停顿诊断与脱敏重说"
-            aria-label="语流诊断"
-            disabled={callActive}
-            onClick={() => {
-              setFluencyScopeInit('all');
-              setSubView((v) => (v === 'fluency' ? 'call' : 'fluency'));
-            }}
-          >
-            <IconWave size={16} />
-          </button>
-          <button
-            type="button"
-            className={`icon-btn${subView === 'library' ? ' active' : ''}`}
-            title="雅思题单与个人记忆"
-            aria-label="题单与记忆"
-            disabled={callActive}
-            onClick={() => setSubView((v) => (v === 'library' ? 'call' : 'library'))}
-          >
-            <IconClipboard size={16} />
-          </button>
-          <button
-            type="button"
-            className={`icon-btn${subView === 'history' || subView === 'review' ? ' active' : ''}`}
-            title="复盘与模考记录"
-            aria-label="复盘记录"
-            disabled={callActive}
-            onClick={() => setSubView((v) => (v === 'history' ? 'call' : 'history'))}
-          >
-            <IconBookmark size={16} />
-          </button>
-          <button
-            type="button"
-            className="icon-btn"
-            title="设置"
-            aria-label="设置"
-            disabled={callActive}
-            onClick={() => onOpenGlobalSettings?.()}
-          >
-            <IconSettings size={16} />
-          </button>
         </div>
       </div>
 
@@ -2601,6 +2642,65 @@ export function SpeakCompanion({
             <div className="speak-orb-status">
               {callPhase === 'listening' && liveUserText ? `“${liveUserText}”` : phaseLabel}
             </div>
+
+            {callActive && inputMode === 'ptt' && !callPaused && pttRecording && (
+              <div className="ptt-phone-bar">
+                <div className="ptt-active-row">
+                  <span className={`ptt-live-dot${pttPaused ? ' paused' : ''}`} aria-hidden="true" />
+                  <span className="ptt-timer">
+                    {Math.floor(pttSeconds / 60)}:{String(pttSeconds % 60).padStart(2, '0')}
+                  </span>
+                  <button
+                    type="button"
+                    className={`icon-btn${pttPreviewPlaying ? ' active' : ''}`}
+                    onClick={() => void handleTogglePttPreview()}
+                    title={pttPreviewPlaying ? '停止试听' : '试听录音'}
+                    aria-label={pttPreviewPlaying ? '停止试听' : '试听录音'}
+                  >
+                    {pttPreviewPlaying ? <IconStop size={15} /> : <IconPlay size={15} />}
+                  </button>
+                  <button
+                    type="button"
+                    className={`icon-btn${pttPaused ? ' active' : ''}`}
+                    title={pttPaused ? '继续录音' : '暂停录音'}
+                    aria-label={pttPaused ? '继续录音' : '暂停录音'}
+                    onClick={() => {
+                      const rec = recorderRef.current;
+                      if (!rec) return;
+                      if (pttPaused) {
+                        rec.resume();
+                        pttPausedRef.current = false;
+                        setPttPaused(false);
+                      } else {
+                        rec.pause();
+                        pttPausedRef.current = true;
+                        setPttPaused(true);
+                      }
+                    }}
+                  >
+                    {pttPaused ? <IconMic size={15} /> : <IconPause size={15} />}
+                  </button>
+                  <button
+                    type="button"
+                    className="icon-btn ptt-cancel-icon"
+                    onClick={() => void cancelPttRecording()}
+                    title="放弃这段录音 (Esc)"
+                    aria-label="放弃这段录音"
+                  >
+                    <IconClose size={15} />
+                  </button>
+                  <button
+                    type="button"
+                    className="ptt-send-btn"
+                    onClick={() => void commitPttRecording()}
+                    title="发送给对方 (空格)"
+                  >
+                    <IconSend size={14} />
+                    <span>发送</span>
+                  </button>
+                </div>
+              </div>
+            )}
 
             {!callActive &&
               turns.length === 0 &&
@@ -2659,26 +2759,15 @@ export function SpeakCompanion({
           {/* Minimal Floating Bottom Dock */}
           <div className="speak-bottom-dock">
             {callActive && (
-              <>
-                <button
-                  type="button"
-                  className={`dock-circle${muted ? ' active' : ''}`}
-                  title={muted ? '取消静音' : '静音'}
-                  aria-label="静音"
-                  onClick={() => setMuted((m) => !m)}
-                >
-                  <IconMic size={16} style={muted ? { opacity: 0.45 } : undefined} />
-                </button>
-                <button
-                  type="button"
-                  className={`dock-circle${callPaused ? ' active' : ''}`}
-                  title={callPaused ? '继续通话' : '暂停通话'}
-                  aria-label={callPaused ? '继续通话' : '暂停通话'}
-                  onClick={() => void handleTogglePause()}
-                >
-                  {callPaused ? <IconPlay size={16} /> : <IconPause size={16} />}
-                </button>
-              </>
+              <button
+                type="button"
+                className={`dock-circle${callPaused ? ' active' : ''}`}
+                title={callPaused ? '继续通话' : '暂停通话'}
+                aria-label={callPaused ? '继续通话' : '暂停通话'}
+                onClick={() => void handleTogglePause()}
+              >
+                {callPaused ? <IconPlay size={16} /> : <IconPause size={16} />}
+              </button>
             )}
             <button
               type="button"
@@ -2690,26 +2779,15 @@ export function SpeakCompanion({
               <IconKeyboard size={17} />
             </button>
             {callActive && (
-              <>
-                <button
-                  type="button"
-                  className="dock-circle"
-                  title="切换到聊天气泡模式"
-                  aria-label="切换到聊天气泡模式"
-                  onClick={() => updatePersisted((prev) => ({ ...prev, callViewMode: 'chat' }))}
-                >
-                  <IconChat size={16} />
-                </button>
-                <button
-                  type="button"
-                  className="dock-circle danger"
-                  title={incognito && speakMode === 'companion' ? '结束无痕通话' : '结束通话并生成复盘'}
-                  aria-label="挂断"
-                  onClick={handleHangUp}
-                >
-                  <IconStop size={15} />
-                </button>
-              </>
+              <button
+                type="button"
+                className="dock-circle danger"
+                title={incognito && speakMode === 'companion' ? '结束无痕通话' : '结束通话并生成复盘'}
+                aria-label="挂断"
+                onClick={handleHangUp}
+              >
+                <IconStop size={15} />
+              </button>
             )}
           </div>
         </div>
@@ -2763,8 +2841,12 @@ export function SpeakCompanion({
                     <button
                       type="button"
                       className="icon-btn speak-bubble-play"
-                      disabled={callActive && !muted}
-                      title={callActive && !muted ? '静音或结束后可重播' : '重播这句'}
+                      disabled={callActive && !callPaused && !(inputMode === 'ptt' && !pttRecording)}
+                      title={
+                        callActive && !callPaused && !(inputMode === 'ptt' && !pttRecording)
+                          ? '暂停通话或结束后可重播'
+                          : '重播这句'
+                      }
                       aria-label="重播"
                       onClick={() => void playTtsAndWait(t.text)}
                     >
@@ -2870,8 +2952,12 @@ export function SpeakCompanion({
           <div className="speak-chat-controls">
             {callActive && inputMode === 'ptt' && !callPaused ? (
               <div className="ptt-bar">
-                {pttLocked ? (
-                  <div className="ptt-locked-row">
+                {pttRecording ? (
+                  <div className="ptt-active-row">
+                    <span className={`ptt-live-dot${pttPaused ? ' paused' : ''}`} aria-hidden="true" />
+                    <span className="ptt-timer">
+                      {Math.floor(pttSeconds / 60)}:{String(pttSeconds % 60).padStart(2, '0')}
+                    </span>
                     <button
                       type="button"
                       className={`icon-btn${pttPreviewPlaying ? ' active' : ''}`}
@@ -2891,23 +2977,22 @@ export function SpeakCompanion({
                         if (!rec) return;
                         if (pttPaused) {
                           rec.resume();
+                          pttPausedRef.current = false;
                           setPttPaused(false);
                         } else {
                           rec.pause();
+                          pttPausedRef.current = true;
                           setPttPaused(true);
                         }
                       }}
                     >
                       {pttPaused ? <IconMic size={15} /> : <IconPause size={15} />}
                     </button>
-                    <span className="ptt-timer">
-                      {Math.floor(pttSeconds / 60)}:{String(pttSeconds % 60).padStart(2, '0')}
-                    </span>
                     <button
                       type="button"
                       className="icon-btn ptt-cancel-icon"
                       onClick={() => void cancelPttRecording()}
-                      title="放弃这段录音"
+                      title="放弃这段录音 (Esc)"
                       aria-label="放弃这段录音"
                     >
                       <IconClose size={15} />
@@ -2916,72 +3001,31 @@ export function SpeakCompanion({
                       type="button"
                       className="ptt-send-btn"
                       onClick={() => void commitPttRecording()}
-                      title="发送给对方"
+                      title="发送给对方 (空格)"
                     >
                       <IconSend size={14} />
                       <span>发送</span>
                     </button>
                   </div>
                 ) : (
-                  <div className="ptt-hold-wrap">
-                    <button
-                      type="button"
-                      className={`ptt-hold-btn${pttRecording ? ' active' : ''}${pttCancelling ? ' cancelling' : ''}`}
-                      disabled={callPhase !== 'listening' && callPhase !== 'ai_speaking'}
-                      onPointerDown={(e) => {
-                        e.currentTarget.setPointerCapture(e.pointerId);
-                        pttStartXYRef.current = { x: e.clientX, y: e.clientY };
-                        void startPttRecording();
-                      }}
-                      onPointerMove={(e) => {
-                        if (!pttStartXYRef.current || !pttRecording || pttLockedRef.current) return;
-                        const dx = e.clientX - pttStartXYRef.current.x;
-                        const dy = e.clientY - pttStartXYRef.current.y;
-                        if (dy < -42) {
-                          setPttLocked(true);
-                          setPttCancelling(false);
-                          pttStartXYRef.current = null;
-                          return;
-                        }
-                        setPttCancelling(dx < -72);
-                      }}
-                      onPointerUp={() => {
-                        pttStartXYRef.current = null;
-                        if (!pttRecording || pttLockedRef.current) return;
-                        if (pttCancellingRef.current) {
-                          void cancelPttRecording();
-                        } else {
-                          void commitPttRecording();
-                        }
-                      }}
-                      onPointerCancel={() => {
-                        pttStartXYRef.current = null;
-                        if (pttRecording && !pttLockedRef.current) {
-                          void cancelPttRecording();
-                        }
-                      }}
-                    >
-                      <IconMic size={15} />
-                      <span>
-                        {pttCancelling
-                          ? '松开取消'
-                          : pttRecording
-                            ? `松开发送 · 左滑取消 · 上滑锁定 (${pttSeconds}s)`
-                            : '按住说话 · 可卡壳中英混说'}
-                      </span>
-                    </button>
-                    {pttRecording && (
-                      <button
-                        type="button"
-                        className="dock-circle sm"
-                        title="锁定免手持"
-                        aria-label="锁定免手持"
-                        onClick={() => setPttLocked(true)}
-                      >
-                        <IconCheck size={14} />
-                      </button>
-                    )}
-                  </div>
+                  <button
+                    type="button"
+                    className="ptt-toggle-btn"
+                    disabled={callPhase !== 'listening' && callPhase !== 'ai_speaking'}
+                    title={callPhase === 'ai_speaking' ? '打断并开始说话 (空格)' : '点击开始说话 (空格)'}
+                    onClick={() => void startPttRecording()}
+                  >
+                    <IconMic size={15} />
+                    <span>
+                      {callPhase === 'ai_speaking'
+                        ? '点击插话（空格）'
+                        : callPhase === 'transcribing'
+                          ? '正在识别…'
+                          : callPhase === 'thinking'
+                            ? '对方思考中…'
+                            : '点击说话（空格）'}
+                    </span>
+                  </button>
                 )}
               </div>
             ) : (
@@ -3003,58 +3047,16 @@ export function SpeakCompanion({
             )}
 
             <div className="speak-chat-dock">
-              <div className="seg-pill compact-seg" role="group" aria-label="收音方式">
-                <button
-                  type="button"
-                  className={inputMode === 'vad' ? 'active' : ''}
-                  title="自动检测停顿免手持"
-                  onClick={() => {
-                    if (pttRecording) void cancelPttRecording();
-                    inputModeRef.current = 'vad';
-                    updatePersisted((prev) => ({ ...prev, inputMode: 'vad' }));
-                    if (callActiveRef.current && !callPausedRef.current && callPhase === 'listening') {
-                      window.setTimeout(() => void beginListeningTurn(), 40);
-                    }
-                  }}
-                >
-                  免手持
-                </button>
-                <button
-                  type="button"
-                  className={inputMode === 'ptt' ? 'active' : ''}
-                  title="按住说话、不抢话"
-                  onClick={() => {
-                    inputModeRef.current = 'ptt';
-                    updatePersisted((prev) => ({ ...prev, inputMode: 'ptt' }));
-                    if (callActiveRef.current) {
-                      void stopRecorder();
-                    }
-                  }}
-                >
-                  按住说
-                </button>
-              </div>
               {callActive && (
-                <>
-                  <button
-                    type="button"
-                    className={`dock-circle sm${muted ? ' active' : ''}`}
-                    title={muted ? '取消静音' : '静音'}
-                    aria-label="静音"
-                    onClick={() => setMuted((m) => !m)}
-                  >
-                    <IconMic size={15} style={muted ? { opacity: 0.45 } : undefined} />
-                  </button>
-                  <button
-                    type="button"
-                    className={`dock-circle sm${callPaused ? ' active' : ''}`}
-                    title={callPaused ? '继续通话' : '暂停通话'}
-                    aria-label={callPaused ? '继续通话' : '暂停通话'}
-                    onClick={() => void handleTogglePause()}
-                  >
-                    {callPaused ? <IconPlay size={15} /> : <IconPause size={15} />}
-                  </button>
-                </>
+                <button
+                  type="button"
+                  className={`dock-circle sm${callPaused ? ' active' : ''}`}
+                  title={callPaused ? '继续通话' : '暂停通话'}
+                  aria-label={callPaused ? '继续通话' : '暂停通话'}
+                  onClick={() => void handleTogglePause()}
+                >
+                  {callPaused ? <IconPlay size={15} /> : <IconPause size={15} />}
+                </button>
               )}
               <button
                 type="button"
@@ -3066,26 +3068,15 @@ export function SpeakCompanion({
                 <IconKeyboard size={15} />
               </button>
               {callActive ? (
-                <>
-                  <button
-                    type="button"
-                    className="dock-circle sm"
-                    title="切换到电话模式"
-                    aria-label="切换到电话模式"
-                    onClick={() => updatePersisted((prev) => ({ ...prev, callViewMode: 'phone' }))}
-                  >
-                    <IconPhone size={15} />
-                  </button>
-                  <button
-                    type="button"
-                    className="dock-circle sm danger"
-                    title={incognito && speakMode === 'companion' ? '结束无痕通话' : '结束通话并生成复盘'}
-                    aria-label="挂断"
-                    onClick={handleHangUp}
-                  >
-                    <IconStop size={14} />
-                  </button>
-                </>
+                <button
+                  type="button"
+                  className="dock-circle sm danger"
+                  title={incognito && speakMode === 'companion' ? '结束无痕通话' : '结束通话并生成复盘'}
+                  aria-label="挂断"
+                  onClick={handleHangUp}
+                >
+                  <IconStop size={14} />
+                </button>
               ) : (
                 <button
                   type="button"
