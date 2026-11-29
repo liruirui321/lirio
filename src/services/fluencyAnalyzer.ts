@@ -1109,6 +1109,128 @@ export function clusterFluencyBottlenecks(sessions: SpeakSessionRecord[]): Fluen
   };
 }
 
+export interface FluencyDrillRecord {
+  turnId: string;
+  cleared: boolean;
+  attempts: number;
+  bestPauseMs: number;
+  bestMlr: number;
+  bestWpm: number;
+  lastTelemetry?: TurnFluencyTelemetry;
+  smoothText?: string;
+  smoothPhrase?: string;
+  smoothZh?: string;
+  updatedAt: number;
+}
+
+export interface StallDrillItem {
+  turnId: string;
+  sessionId: string;
+  topicTitle: string;
+  hasAudio: boolean;
+  originalText: string;
+  telemetry: TurnFluencyTelemetry;
+  worstPauseMs: number;
+  worstStartMs: number;
+  stallCount: number;
+  primaryCause: PauseRootCause;
+  existingSmoothText?: string;
+  existingPhrase?: string;
+  existingZh?: string;
+}
+
+const SHORT_CAUSE_LABELS: Record<PauseRootCause, string> = {
+  structure: '思路框架',
+  lexical: '选词提取',
+  syntax: '句法衔接',
+  filler: '填充词',
+  topic_pressure: '话题负载',
+};
+
+export function getPauseCauseShortLabel(cause: PauseRootCause): string {
+  return SHORT_CAUSE_LABELS[cause] || '选词提取';
+}
+
+export function extractStallDrillItems(
+  sessions: SpeakSessionRecord[],
+  limit = 5,
+): StallDrillItem[] {
+  const candidates: Array<StallDrillItem & { severity: number }> = [];
+  const seenText = new Set<string>();
+
+  for (const s of sessions) {
+    for (const t of s.turns || []) {
+      if (t.role !== 'user' || !t.fluency) continue;
+      const fl = t.fluency;
+      if (fl.wordCount < 4) continue;
+      const stallCount = fl.hesitationCount + fl.blockCount + fl.filledPauseCount;
+      if (
+        fl.longestPauseMs < 550 &&
+        fl.blockCount === 0 &&
+        fl.hesitationCount < 2 &&
+        fl.filledPauseCount < 2
+      ) {
+        continue;
+      }
+
+      const norm = t.text.toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]+/g, ' ').trim();
+      if (!norm || seenText.has(norm)) continue;
+      seenText.add(norm);
+
+      let worstPauseMs = 0;
+      let worstStartMs = 0;
+      const causeCount = new Map<PauseRootCause, number>();
+      for (const seg of fl.segments) {
+        if (seg.kind !== 'hesitation' && seg.kind !== 'block' && seg.kind !== 'filler') continue;
+        if (seg.durationMs > worstPauseMs) {
+          worstPauseMs = seg.durationMs;
+          worstStartMs = seg.startMs;
+        }
+        const c: PauseRootCause = seg.cause || (seg.kind === 'filler' ? 'filler' : 'lexical');
+        causeCount.set(c, (causeCount.get(c) || 0) + 1);
+      }
+
+      let primaryCause: PauseRootCause = 'lexical';
+      let topCnt = -1;
+      for (const [c, n] of causeCount.entries()) {
+        if (n > topCnt) {
+          topCnt = n;
+          primaryCause = c;
+        }
+      }
+
+      const severity =
+        fl.longestPauseMs +
+        fl.blockCount * 700 +
+        fl.hesitationCount * 220 +
+        fl.filledPauseCount * 160;
+
+      const firstVocab = t.review?.vocabItems?.[0];
+      candidates.push({
+        turnId: t.id,
+        sessionId: s.id,
+        topicTitle: s.topicTitle,
+        hasAudio: Boolean(t.hasAudio),
+        originalText: t.text,
+        telemetry: fl,
+        worstPauseMs: worstPauseMs || fl.longestPauseMs,
+        worstStartMs,
+        stallCount,
+        primaryCause,
+        existingSmoothText: t.review?.naturalRewrite || undefined,
+        existingPhrase: firstVocab?.phrase || undefined,
+        existingZh: firstVocab?.zh || undefined,
+        severity,
+      });
+    }
+  }
+
+  return candidates
+    .sort((a, b) => b.severity - a.severity)
+    .slice(0, limit)
+    .map(({ severity: _sev, ...item }) => item);
+}
+
 const CAUSE_TACTICS: Record<PauseRootCause, string> = {
   lexical:
     'Lexical retrieval bottleneck: Naturally weave crisp everyday collocations and phrases related to what they are trying to express into your own reply, and follow up on the same topic angle so they can comfortably reuse the wording without feeling tested.',
@@ -1125,10 +1247,12 @@ const CAUSE_TACTICS: Record<PauseRootCause, string> = {
 export function buildAdaptiveFluencyCoachingPrompt(
   sessions: SpeakSessionRecord[],
   latestUserTurn?: SpeakTurn | null,
+  drills?: Record<string, FluencyDrillRecord>,
 ): string {
   const report = clusterFluencyBottlenecks(sessions);
   const curFl = latestUserTurn?.fluency;
-  if (report.analyzedTurns === 0 && !curFl) return '';
+  const drillList = drills ? Object.values(drills) : [];
+  if (report.analyzedTurns === 0 && !curFl && drillList.length === 0) return '';
 
   const lines: string[] = [];
   if (report.analyzedTurns > 0) {
@@ -1147,6 +1271,19 @@ export function buildAdaptiveFluencyCoachingPrompt(
     }
     for (const c of report.clusters.slice(0, 2)) {
       lines.push(`- Tactic (${c.cause}): ${CAUSE_TACTICS[c.cause]}`);
+    }
+  }
+
+  if (drillList.length > 0) {
+    const drillFocus = drillList
+      .sort((a, b) => (a.cleared === b.cleared ? b.updatedAt - a.updatedAt : a.cleared ? 1 : -1))
+      .map((d) => d.smoothPhrase || d.smoothText)
+      .filter((x): x is string => Boolean(x && x.trim().length > 0))
+      .slice(0, 3);
+    if (drillFocus.length > 0) {
+      lines.push(
+        `- Target smooth expressions from recent stall drills (re-use naturally in context so they stick): ${drillFocus.join(' | ')}`,
+      );
     }
   }
 

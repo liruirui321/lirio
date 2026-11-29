@@ -1,15 +1,38 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  analyzeTurnFluency,
   backfillSessionFluencyFromAudio,
   clusterFluencyBottlenecks,
+  extractStallDrillItems,
+  getPauseCauseShortLabel,
   getPauseRootCauseMeta,
+  type FluencyDrillRecord,
   type PauseRootCause,
-  type TrainingRecommendation,
+  type StallDrillItem,
 } from '../services/fluencyAnalyzer';
-import { loadSpeakState, saveSpeakState, subscribeSpeakState } from '../services/speakService';
+import {
+  VadVoiceRecorder,
+  addPhraseToWordModule,
+  analyzeSingleTurn,
+  loadSpeakState,
+  mergeMemory,
+  saveSpeakState,
+  subscribeSpeakState,
+  synthesizeSpeech,
+  transcribeVoice,
+} from '../services/speakService';
 import { type StudyModule } from '../services/studyTimeService';
 import { loadTurnAudioUrl } from '../services/turnAudioStore';
-import { IconChat, IconStop, IconVolume } from './Icons';
+import { FluencyRhythmStrip } from './Speak/FluencyRhythmStrip';
+import {
+  IconBookmark,
+  IconChat,
+  IconCheck,
+  IconMic,
+  IconSparkle,
+  IconStop,
+  IconVolume,
+} from './Icons';
 
 export function FluencyAnalyticsPanel({
   onJumpModule,
@@ -22,13 +45,21 @@ export function FluencyAnalyticsPanel({
   const [backfilling, setBackfilling] = useState(false);
   const [expandedCause, setExpandedCause] = useState<PauseRootCause | null>(null);
   const [playingKey, setPlayingKey] = useState<string | null>(null);
+  const [recordingTurnId, setRecordingTurnId] = useState<string | null>(null);
+  const [recordingSec, setRecordingSec] = useState<number>(0);
+  const [scoringTurnId, setScoringTurnId] = useState<string | null>(null);
+  const [genSmoothTurnId, setGenSmoothTurnId] = useState<string | null>(null);
+  const [savedPhraseTurns, setSavedPhraseTurns] = useState<Record<string, boolean>>({});
+  const [drillError, setDrillError] = useState<string>('');
 
   const backfillStartedRef = useRef(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const stopTimerRef = useRef<number | null>(null);
   const audioUrlRef = useRef<string | null>(null);
+  const drillRecorderRef = useRef<VadVoiceRecorder | null>(null);
+  const recTimerRef = useRef<number | null>(null);
 
-  const stopSnippetAudio = useCallback(() => {
+  const stopAllAudio = useCallback(() => {
     if (stopTimerRef.current !== null) {
       window.clearTimeout(stopTimerRef.current);
       stopTimerRef.current = null;
@@ -47,14 +78,31 @@ export function FluencyAnalyticsPanel({
     setPlayingKey(null);
   }, []);
 
+  const stopActiveRecorder = useCallback(async () => {
+    if (recTimerRef.current !== null) {
+      window.clearInterval(recTimerRef.current);
+      recTimerRef.current = null;
+    }
+    const rec = drillRecorderRef.current;
+    drillRecorderRef.current = null;
+    setRecordingTurnId(null);
+    setRecordingSec(0);
+    if (rec) {
+      try {
+        await rec.cancel();
+      } catch {}
+    }
+  }, []);
+
   useEffect(() => {
     setPersisted(loadSpeakState());
     const unsub = subscribeSpeakState((next) => setPersisted(next));
     return () => {
       unsub();
-      stopSnippetAudio();
+      stopAllAudio();
+      void stopActiveRecorder();
     };
-  }, [stopSnippetAudio]);
+  }, [stopAllAudio, stopActiveRecorder]);
 
   // Retroactively analyze any saved WAV clips from earlier sessions (including full mocks)
   useEffect(() => {
@@ -84,47 +132,222 @@ export function FluencyAnalyticsPanel({
     [persisted.sessions],
   );
 
+  const drillItems = useMemo(
+    () => extractStallDrillItems(persisted.sessions, 5),
+    [persisted.sessions],
+  );
+
   useEffect(() => {
     if (!expandedCause && report.clusters.length > 0) {
       setExpandedCause(report.clusters[0].cause);
     }
   }, [expandedCause, report.clusters]);
 
+  const playAudioUrlManaged = useCallback(
+    async (key: string, url: string, startSec = 0, maxPlayMs?: number) => {
+      stopAllAudio();
+      audioUrlRef.current = url;
+      const audio = new Audio(url);
+      audioRef.current = audio;
+      if (startSec > 0) {
+        audio.onloadedmetadata = () => {
+          try {
+            if (startSec < audio.duration) audio.currentTime = startSec;
+          } catch {}
+        };
+      }
+      audio.onended = () => stopAllAudio();
+      audio.onerror = () => stopAllAudio();
+      setPlayingKey(key);
+      try {
+        await audio.play();
+        if (maxPlayMs) {
+          stopTimerRef.current = window.setTimeout(() => stopAllAudio(), maxPlayMs);
+        }
+      } catch {
+        stopAllAudio();
+      }
+    },
+    [stopAllAudio],
+  );
+
   const playExampleAt = async (turnId: string, startMs: number) => {
     const key = `${turnId}:${startMs}`;
     if (playingKey === key) {
-      stopSnippetAudio();
+      stopAllAudio();
       return;
     }
-    stopSnippetAudio();
     const url = await loadTurnAudioUrl(turnId);
     if (!url) return;
-    audioUrlRef.current = url;
-    const audio = new Audio(url);
-    audioRef.current = audio;
-    const targetSec = Math.max(0, startMs / 1000 - 0.35);
-    audio.onloadedmetadata = () => {
-      try {
-        if (targetSec < audio.duration) audio.currentTime = targetSec;
-      } catch {}
-    };
-    audio.onended = () => stopSnippetAudio();
-    audio.onerror = () => stopSnippetAudio();
-    setPlayingKey(key);
+    await playAudioUrlManaged(key, url, Math.max(0, startMs / 1000 - 0.35), 4200);
+  };
+
+  const playSmoothTts = async (turnId: string, text: string) => {
+    const key = `tts:${turnId}`;
+    if (playingKey === key) {
+      stopAllAudio();
+      return;
+    }
+    setDrillError('');
     try {
-      await audio.play();
-      stopTimerRef.current = window.setTimeout(() => stopSnippetAudio(), 4200);
-    } catch {
-      stopSnippetAudio();
+      const url = await synthesizeSpeech(text, persisted.config.accent);
+      await playAudioUrlManaged(key, url, 0);
+    } catch (e) {
+      setDrillError('示范语音生成失败：' + String(e));
     }
   };
 
-  const handleLaunchDrill = (rec: TrainingRecommendation) => {
-    if (rec.targetModule === 'speak' && rec.speakTopicHint && onLaunchSpeakDrill) {
-      onLaunchSpeakDrill(rec.speakTopicHint);
+  const upsertDrillRecord = (turnId: string, patch: Partial<FluencyDrillRecord>) => {
+    const latest = loadSpeakState();
+    const prev = latest.fluencyDrills?.[turnId] || {
+      turnId,
+      cleared: false,
+      attempts: 0,
+      bestPauseMs: 999999,
+      bestMlr: 0,
+      bestWpm: 0,
+      updatedAt: 0,
+    };
+    const nextRec: FluencyDrillRecord = {
+      ...prev,
+      ...patch,
+      updatedAt: Date.now(),
+    };
+    saveSpeakState({
+      ...latest,
+      fluencyDrills: {
+        ...(latest.fluencyDrills || {}),
+        [turnId]: nextRec,
+      },
+    });
+  };
+
+  const handleGenerateSmooth = async (item: StallDrillItem) => {
+    if (genSmoothTurnId) return;
+    setDrillError('');
+    setGenSmoothTurnId(item.turnId);
+    try {
+      const res = await analyzeSingleTurn(
+        persisted.config,
+        item.originalText,
+        item.topicTitle,
+        persisted.config.speakLevel || 'L2',
+      );
+      if (!res?.naturalRewrite) {
+        setDrillError('暂未能生成顺口示范，请稍后重试。');
+        return;
+      }
+      const firstVocab = res.vocabItems?.[0];
+      upsertDrillRecord(item.turnId, {
+        smoothText: res.naturalRewrite,
+        smoothPhrase: firstVocab?.phrase || undefined,
+        smoothZh: firstVocab?.zh || undefined,
+      });
+    } catch (e) {
+      setDrillError('生成顺口示范失败：' + String(e));
+    } finally {
+      setGenSmoothTurnId(null);
+    }
+  };
+
+  const handleToggleDrillRecord = async (item: StallDrillItem) => {
+    if (scoringTurnId) return;
+    setDrillError('');
+
+    if (recordingTurnId === item.turnId && drillRecorderRef.current) {
+      const rec = drillRecorderRef.current;
+      drillRecorderRef.current = null;
+      if (recTimerRef.current !== null) {
+        window.clearInterval(recTimerRef.current);
+        recTimerRef.current = null;
+      }
+      setRecordingTurnId(null);
+      setRecordingSec(0);
+      setScoringTurnId(item.turnId);
+      try {
+        const wav = await rec.forceFinish();
+        if (wav.length < 3200) {
+          setDrillError('录音过短，请完整说出整句后再点击结束。');
+          return;
+        }
+        let spokenText = '';
+        try {
+          spokenText = (await transcribeVoice(wav)).trim();
+        } catch {
+          // Even if offline ASR fails, evaluate acoustic pause telemetry against smooth target or original
+        }
+        const drillSaved = persisted.fluencyDrills?.[item.turnId];
+        const refText =
+          spokenText || drillSaved?.smoothText || item.existingSmoothText || item.originalText;
+        const newTelemetry = analyzeTurnFluency(refText, wav);
+        const cleared =
+          newTelemetry.wordCount >= 3 &&
+          newTelemetry.blockCount === 0 &&
+          (item.worstPauseMs >= 700
+            ? newTelemetry.longestPauseMs < 550
+            : newTelemetry.hesitationCount + newTelemetry.blockCount === 0);
+
+        const latest = loadSpeakState();
+        const prev = latest.fluencyDrills?.[item.turnId];
+        const nextBestPause = prev?.attempts
+          ? Math.min(prev.bestPauseMs, newTelemetry.longestPauseMs)
+          : newTelemetry.longestPauseMs;
+        const smoothPhrase = prev?.smoothPhrase || item.existingPhrase;
+
+        const nextMemory =
+          cleared && smoothPhrase
+            ? mergeMemory(latest.memory, { targetPhrases: [smoothPhrase] })
+            : latest.memory;
+
+        saveSpeakState({
+          ...latest,
+          memory: nextMemory,
+          fluencyDrills: {
+            ...(latest.fluencyDrills || {}),
+            [item.turnId]: {
+              turnId: item.turnId,
+              cleared: Boolean(prev?.cleared || cleared),
+              attempts: (prev?.attempts || 0) + 1,
+              bestPauseMs: nextBestPause,
+              bestMlr: Math.max(prev?.bestMlr || 0, newTelemetry.meanLengthOfRun),
+              bestWpm: Math.max(prev?.bestWpm || 0, newTelemetry.articulationWpm),
+              lastTelemetry: newTelemetry,
+              smoothText: prev?.smoothText || item.existingSmoothText,
+              smoothPhrase,
+              smoothZh: prev?.smoothZh || item.existingZh,
+              updatedAt: Date.now(),
+            },
+          },
+        });
+      } catch (e) {
+        setDrillError('重说评测失败：' + String(e));
+      } finally {
+        setScoringTurnId(null);
+      }
       return;
     }
-    onJumpModule?.(rec.targetModule);
+
+    stopAllAudio();
+    await stopActiveRecorder();
+    const rec = new VadVoiceRecorder();
+    drillRecorderRef.current = rec;
+    setRecordingTurnId(item.turnId);
+    setRecordingSec(0);
+    const t0 = Date.now();
+    recTimerRef.current = window.setInterval(() => {
+      setRecordingSec(Math.floor((Date.now() - t0) / 1000));
+    }, 500);
+    try {
+      await rec.start({
+        silenceMs: 60000,
+        manualMode: true,
+        onLevel: () => {},
+        onSpeechEnd: () => {},
+      });
+    } catch (e) {
+      await stopActiveRecorder();
+      setDrillError('无法开启麦克风：' + String(e));
+    }
   };
 
   const autoEnabled = persisted.config.autoFluencyCoaching !== false;
@@ -144,7 +367,7 @@ export function FluencyAnalyticsPanel({
       <section className="study-stats-section fluency-empty-box">
         <h2>{backfilling ? '正在分析过往录音的停顿节奏…' : '暂无可诊断的口语语流记录'}</h2>
         <p className="study-section-meta">
-          开始一段「对话」语音练习后，系统会自动对齐文本与停顿毫秒级切片，统计你的卡壳热点并推荐专项训练。
+          开始一段「对话」语音练习后，系统会自动对齐文本与停顿毫秒级切片，统计你的卡壳热点并提取原句供脱敏重说。
         </p>
         <div>
           <button
@@ -315,49 +538,193 @@ export function FluencyAnalyticsPanel({
         </section>
       )}
 
-      {report.recommendations.length > 0 && (
-        <section className="study-stats-section" aria-label="语音助手自适应训练方案">
-          <div className="study-section-head">
-            <h2>语音助手自适应训练方案</h2>
-            <button
-              type="button"
-              className={`study-filter-pill${autoEnabled ? ' active' : ''}`}
-              onClick={toggleAutoCoaching}
-            >
-              {autoEnabled ? '自动融入聊天：已开启' : '自动融入聊天：已暂停'}
-            </button>
+      <section className="study-stats-section" aria-label="卡壳原句脱敏重说">
+        <div className="study-section-head">
+          <h2>语音助手自适应带练 · 卡壳原句脱敏重说</h2>
+          <button
+            type="button"
+            className={`study-filter-pill${autoEnabled ? ' active' : ''}`}
+            onClick={toggleAutoCoaching}
+          >
+            {autoEnabled ? '自动融入聊天：已开启' : '自动融入聊天：已暂停'}
+          </button>
+        </div>
+
+        <div className={`fluency-sync-banner${autoEnabled ? ' active' : ''}`}>
+          <span className="fluency-sync-dot" aria-hidden="true" />
+          <span>
+            {autoEnabled
+              ? '已自动沉淀给语音助手 · 平时聊天会自动按你的停顿弱点引导带练；下方为你最卡壳的真实原句，可直接原地重说压短停顿。'
+              : '已暂停自动带练 · 开启后语音助手会在闲聊中自动针对你的卡壳弱点进行引导。'}
+          </span>
+        </div>
+
+        {drillError && (
+          <div className="app-error" style={{ borderRadius: 10 }} onClick={() => setDrillError('')}>
+            {drillError}
           </div>
-          <div className={`fluency-sync-banner${autoEnabled ? ' active' : ''}`}>
-            <span className="fluency-sync-dot" aria-hidden="true" />
-            <span>
-              {autoEnabled
-                ? '已自动沉淀给语音助手 · 平时直接开聊就会按上述弱点悄悄带练（下方也可随时手动专项加练）'
-                : '已暂停自动带练 · 开启后语音助手会自动按上述停顿弱点在闲聊中针对性引导'}
-            </span>
+        )}
+
+        {drillItems.length === 0 ? (
+          <p className="study-section-meta">
+            当前保留的语音切片中暂无 ≥0.6s 的明显卡壳句子，继续保持自然连贯输出即可。
+          </p>
+        ) : (
+          <div className="stall-drill-list">
+            {drillItems.map((item) => {
+              const drill = persisted.fluencyDrills?.[item.turnId];
+              const smoothText = drill?.smoothText || item.existingSmoothText || '';
+              const smoothPhrase = drill?.smoothPhrase || item.existingPhrase || '';
+              const smoothZh = drill?.smoothZh || item.existingZh || '';
+              const isRecordingThis = recordingTurnId === item.turnId;
+              const isScoringThis = scoringTurnId === item.turnId;
+              const isGenThis = genSmoothTurnId === item.turnId;
+              const isPlayingOrig = playingKey === `${item.turnId}:${item.worstStartMs}`;
+              const isPlayingSmooth = playingKey === `tts:${item.turnId}`;
+              const isSavedPhrase = Boolean(savedPhraseTurns[item.turnId]);
+
+              return (
+                <article
+                  key={item.turnId}
+                  className={`stall-drill-item${drill?.cleared ? ' cleared' : ''}`}
+                >
+                  <div className="stall-drill-head">
+                    <div className="stall-drill-badges">
+                      <strong className="stall-drill-topic">{item.topicTitle}</strong>
+                      <span className="study-streak-pill">
+                        {getPauseCauseShortLabel(item.primaryCause)}
+                      </span>
+                      {drill?.cleared ? (
+                        <span className="stall-drill-badge cleared">
+                          已攻克 · {(drill.bestPauseMs / 1000).toFixed(1)}s
+                        </span>
+                      ) : (
+                        <span className="stall-drill-badge block">
+                          原卡壳 {(item.worstPauseMs / 1000).toFixed(1)}s
+                        </span>
+                      )}
+                    </div>
+                    {item.hasAudio && (
+                      <button
+                        type="button"
+                        className={`icon-btn${isPlayingOrig ? ' active' : ''}`}
+                        title={isPlayingOrig ? '停止原声' : '跳听卡壳前原声'}
+                        aria-label={isPlayingOrig ? '停止原声' : '跳听卡壳前原声'}
+                        onClick={() => void playExampleAt(item.turnId, item.worstStartMs)}
+                      >
+                        {isPlayingOrig ? <IconStop size={14} /> : <IconVolume size={14} />}
+                      </button>
+                    )}
+                  </div>
+
+                  <FluencyRhythmStrip
+                    telemetry={item.telemetry}
+                    onSeekMs={
+                      item.hasAudio
+                        ? (ms) => void playExampleAt(item.turnId, ms)
+                        : undefined
+                    }
+                  />
+
+                  <div className="stall-drill-footer">
+                    <div className="stall-drill-smooth">
+                      {smoothText ? (
+                        <div className="stall-smooth-row">
+                          <span className="takeaway-tag accent">顺口示范</span>
+                          <p>{smoothText}</p>
+                          <div className="stall-smooth-icons">
+                            <button
+                              type="button"
+                              className={`icon-btn${isPlayingSmooth ? ' active' : ''}`}
+                              title={isPlayingSmooth ? '停止示范音' : '试听顺口示范'}
+                              aria-label={isPlayingSmooth ? '停止示范音' : '试听顺口示范'}
+                              onClick={() => void playSmoothTts(item.turnId, smoothText)}
+                            >
+                              {isPlayingSmooth ? <IconStop size={14} /> : <IconVolume size={14} />}
+                            </button>
+                            {smoothPhrase && (
+                              <button
+                                type="button"
+                                className={`icon-btn${isSavedPhrase ? ' active' : ''}`}
+                                title={
+                                  isSavedPhrase
+                                    ? `已收录「${smoothPhrase}」`
+                                    : `收藏关键表达「${smoothPhrase}」`
+                                }
+                                aria-label="收藏关键表达"
+                                onClick={() => {
+                                  addPhraseToWordModule(smoothPhrase, smoothZh);
+                                  const latest = loadSpeakState();
+                                  saveSpeakState({
+                                    ...latest,
+                                    memory: mergeMemory(latest.memory, {
+                                      targetPhrases: [smoothPhrase],
+                                    }),
+                                  });
+                                  setSavedPhraseTurns((prev) => ({
+                                    ...prev,
+                                    [item.turnId]: true,
+                                  }));
+                                }}
+                              >
+                                {isSavedPhrase ? <IconCheck size={14} /> : <IconBookmark size={14} />}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          className="stall-gen-btn"
+                          disabled={Boolean(genSmoothTurnId)}
+                          onClick={() => void handleGenerateSmooth(item)}
+                        >
+                          <IconSparkle size={13} />
+                          <span>{isGenThis ? '正在生成顺口示范…' : '生成顺口示范句'}</span>
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="stall-drill-actions">
+                      <button
+                        type="button"
+                        className={`stall-rec-btn${isRecordingThis ? ' recording' : ''}`}
+                        disabled={Boolean(scoringTurnId) || (Boolean(recordingTurnId) && !isRecordingThis)}
+                        onClick={() => void handleToggleDrillRecord(item)}
+                      >
+                        {isRecordingThis ? <IconStop size={14} /> : <IconMic size={14} />}
+                        <span>
+                          {isScoringThis
+                            ? '正在检测停顿…'
+                            : isRecordingThis
+                              ? `说完测停顿 ${recordingSec}s`
+                              : drill?.attempts
+                                ? '再重说一遍'
+                                : '原地重说这句'}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {drill?.lastTelemetry && (
+                    <div className="stall-drill-result">
+                      <div className="stall-drill-result-meta">
+                        <span>
+                          第 {drill.attempts} 次重说 · 最长停顿{' '}
+                          <b>{(drill.lastTelemetry.longestPauseMs / 1000).toFixed(1)}s</b> · 连续词长{' '}
+                          <b>{drill.lastTelemetry.meanLengthOfRun} 词</b>
+                          {drill.cleared ? ' · 已压进 0.5s 内' : ' · 目标压至 <0.5s'}
+                        </span>
+                      </div>
+                      <FluencyRhythmStrip telemetry={drill.lastTelemetry} compact />
+                    </div>
+                  )}
+                </article>
+              );
+            })}
           </div>
-          <div className="fluency-drill-grid">
-            {report.recommendations.map((rec) => (
-              <div key={rec.id} className="fluency-drill-card">
-                <div className="fluency-drill-top">
-                  <strong>{rec.title}</strong>
-                  <span className="study-streak-pill">{getPauseRootCauseMeta(rec.cause).label}</span>
-                </div>
-                <p className="fluency-drill-reason">{rec.reason}</p>
-                <p className="fluency-drill-method">{rec.method}</p>
-                <div className="fluency-drill-foot">
-                  <button
-                    type="button"
-                    className="primary"
-                    onClick={() => handleLaunchDrill(rec)}
-                  >
-                    {rec.actionLabel}
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
+        )}
+      </section>
     </div>
   );
 }

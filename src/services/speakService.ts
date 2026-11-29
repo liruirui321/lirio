@@ -4,6 +4,7 @@ import { readFile } from '@tauri-apps/plugin-fs';
 import { loadCorpusState, lookupBuiltinWord, saveCorpusState, type Accent } from './corpusService';
 import {
   buildAdaptiveFluencyCoachingPrompt,
+  type FluencyDrillRecord,
   type TurnFluencyTelemetry,
 } from './fluencyAnalyzer';
 import {
@@ -285,6 +286,7 @@ export interface SpeakPersistedState {
   activePersonaId?: CompanionPersonaId;
   callViewMode?: CallViewMode;
   inputMode?: 'vad' | 'ptt';
+  fluencyDrills?: Record<string, FluencyDrillRecord>;
 }
 
 export interface CompanionPersona {
@@ -2134,7 +2136,8 @@ export function buildCompanionPromptForRealtime(
   let fluencyBlock = '';
   if (autoFluencyCoaching) {
     try {
-      fluencyBlock = buildAdaptiveFluencyCoachingPrompt(loadSpeakState().sessions);
+      const st = loadSpeakState();
+      fluencyBlock = buildAdaptiveFluencyCoachingPrompt(st.sessions, null, st.fluencyDrills);
     } catch {}
   }
   return buildCompanionSystemPrompt(guide, memory, persona, speakLevel, fluencyBlock);
@@ -2344,8 +2347,8 @@ function getCompanionFluencyBlock(
   if (config.autoFluencyCoaching === false) return '';
   const latestUserTurn = [...turns].reverse().find((t) => t.role === 'user') || null;
   try {
-    const sessions = loadSpeakState().sessions;
-    return buildAdaptiveFluencyCoachingPrompt(sessions, latestUserTurn);
+    const st = loadSpeakState();
+    return buildAdaptiveFluencyCoachingPrompt(st.sessions, latestUserTurn, st.fluencyDrills);
   } catch {
     return buildAdaptiveFluencyCoachingPrompt([], latestUserTurn);
   }
