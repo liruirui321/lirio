@@ -116,7 +116,6 @@ export function StudyStatsPage({
         <header className="study-stats-header">
           <div className="study-stats-title-group">
             <h1>学习时长统计</h1>
-            <p>精听 · 单词 · 口语 每日投入一览</p>
           </div>
           <div className="study-stats-header-controls">
             {onOpenSpeakFluency && (
@@ -224,7 +223,6 @@ export function StudyStatsPage({
         <section className="study-stats-section" aria-label="26 周学习分布">
           <div className="study-section-head">
             <h2>26 周学习分布</h2>
-            <span className="study-section-meta">点击或悬停方块查看当日分项，双击板块筹码可跳转</span>
           </div>
           <StudyHeatmap embedded hideSummary onJumpModule={onJumpModule} />
         </section>

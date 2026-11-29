@@ -123,13 +123,13 @@ export function Transport() {
       </button>
       <button
         type="button"
-        className={`transport-pill${isRecording ? ' danger' : ''}`}
+        className={`icon-btn${isRecording ? ' active danger' : ''}`}
         title={isRecording ? '结束并保存录音' : '跟读录音'}
+        aria-label={isRecording ? '结束并保存录音' : '跟读录音'}
         disabled={!project}
         onClick={handleRecord}
       >
-        {isRecording ? <IconStop size={13} /> : <IconMic size={14} />}
-        <span>{isRecording ? '结束录音' : '跟读录音'}</span>
+        {isRecording ? <IconStop size={15} /> : <IconMic size={15} />}
       </button>
       <CustomSelect
         value={String(rate)}

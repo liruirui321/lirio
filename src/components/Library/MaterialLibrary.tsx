@@ -405,11 +405,6 @@ export function MaterialLibrary({
       <header className="library-head">
         <div>
           <h1>{subTab === 'uploads' ? '我的上传' : '阶梯精听库'}</h1>
-          <p>
-            {subTab === 'uploads'
-              ? '你自主上传并完成切句 / AI 精校的个人听写材料，独立保存不与阶梯库混杂。'
-              : '按听写能力分为四级循序精听（初学者 → 高中生 → 大学生 → 高阶进阶），音频自动保存在你的数据目录中。'}
-          </p>
         </div>
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
           {onOpenImport && (
@@ -680,7 +675,7 @@ export function MaterialLibrary({
                 <IconFolderAudio size={28} />
               </div>
               <strong>还没有自主上传的音频</strong>
-              <p>选择你的本地音频（MP3 / M4A / WAV / MP4），自动完成切句转写与 AI 字幕精校后，全部保存在这里。</p>
+              <p>支持 MP3 / M4A / WAV / MP4</p>
               {onOpenImport && (
                 <button
                   type="button"

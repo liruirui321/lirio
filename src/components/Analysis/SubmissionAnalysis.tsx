@@ -15,11 +15,13 @@ import pronunciationUrl from '../../data/pronunciations.json?url';
 import {
   IconCheck,
   IconClose,
+  IconNext,
   IconPlus,
   IconReplay,
   IconSparkle,
   IconStop,
   IconVolume,
+  IconWave,
 } from '../Icons';
 
 type ScopeFilter = 'all' | 'first' | 'current';
@@ -305,7 +307,7 @@ export function SubmissionAnalysis({
                 </span>
               )}
             </div>
-            <small>{stats.recentTrend !== null ? '近 5 句相对前 5 句趋势' : '提交满 10 句后显示走势'}</small>
+            {stats.recentTrend !== null && <small>近 5 句相对前 5 句</small>}
           </div>
 
           <div className="analysis-kpi">
@@ -313,9 +315,7 @@ export function SubmissionAnalysis({
             <div className="analysis-kpi-val">
               <strong>{selected.length} 句</strong>
             </div>
-            <small>
-              {stats.improved > 0 ? `重听后有 ${stats.improved} 句明显进步` : '每次提交会自动沉淀在这里'}
-            </small>
+            {stats.improved > 0 && <small>重听后有 {stats.improved} 句进步</small>}
           </div>
 
           <div className="analysis-kpi">
@@ -323,7 +323,7 @@ export function SubmissionAnalysis({
             <div className="analysis-kpi-val">
               <strong>{stats.contentMistakes.length} 词</strong>
             </div>
-            <small>{topWeakSummary ? `弱读高频：${topWeakSummary}` : '未发现高频弱读漏词'}</small>
+            {topWeakSummary && <small>弱读高频：{topWeakSummary}</small>}
           </div>
         </div>
 
@@ -508,15 +508,21 @@ export function SubmissionAnalysis({
                         <div className="analysis-row-actions">
                           <button
                             type="button"
+                            className={`icon-btn${playingKey === phraseKey ? ' active' : ''}`}
+                            title={playingKey === phraseKey ? '停止语块' : '听语块'}
+                            aria-label="听语块"
                             onClick={() => void playClip(phraseKey, item.record, item.phrase)}
                           >
-                            {playingKey === phraseKey ? '停止' : '听语块'}
+                            {playingKey === phraseKey ? <IconStop size={14} /> : <IconWave size={14} />}
                           </button>
                           <button
                             type="button"
+                            className={`icon-btn${playingKey === fullKey ? ' active' : ''}`}
+                            title={playingKey === fullKey ? '停止原句' : '听原句'}
+                            aria-label="听原句"
                             onClick={() => void playClip(fullKey, item.record, null)}
                           >
-                            {playingKey === fullKey ? '停止' : '听原句'}
+                            {playingKey === fullKey ? <IconStop size={14} /> : <IconVolume size={14} />}
                           </button>
                         </div>
                       </div>
@@ -557,11 +563,12 @@ export function SubmissionAnalysis({
                             {onJumpToSentence && (
                               <button
                                 type="button"
-                                className="dict-slow-btn"
-                                title="跳转到原文这一句继续精听"
+                                className="icon-btn"
+                                title="跳转到原句继续精听"
+                                aria-label="跳转到原句继续精听"
                                 onClick={() => onJumpToSentence(r.projectId, r.sentenceId, r.start)}
                               >
-                                去原句重听写
+                                <IconNext size={14} />
                               </button>
                             )}
                             <button

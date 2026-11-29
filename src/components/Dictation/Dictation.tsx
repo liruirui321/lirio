@@ -1126,17 +1126,15 @@ export function Dictation({
               {playing ? <IconPause size={22} /> : <IconVolume size={22} />}
             </button>
 
-            {/* Hint / Status Line */}
-            <div className="corpus-card-hint">
-              {hint
-                ? sentence.text
-                    .split(/\s+/)
-                    .map((w) => w[0] + '＿'.repeat(Math.max(1, w.length - 1)))
-                    .join(' ')
-                : inputStyle === 'word' && sentence.text.trim()
-                  ? 'Space/Enter 跳下一空 · Backspace 返回 · Tab 重播 · Esc 看答案'
-                  : 'Enter 提交批改 · Shift+Enter 换行 · Tab 重播 · Esc 看答案'}
-            </div>
+            {/* Hint Line (shown only on active hint) */}
+            {hint && (
+              <div className="corpus-card-hint">
+                {sentence.text
+                  .split(/\s+/)
+                  .map((w) => w[0] + '＿'.repeat(Math.max(1, w.length - 1)))
+                  .join(' ')}
+              </div>
+            )}
 
             {/* Clean Borderless Dictation Input: Sentence Textarea OR Word-Fill Slots */}
             {inputStyle === 'word' && sentence.text.trim() ? (() => {

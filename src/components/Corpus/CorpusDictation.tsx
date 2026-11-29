@@ -1240,21 +1240,21 @@ export function CorpusDictation({
                       {isPlaying ? <IconPause size={22} /> : <IconVolume size={22} />}
                     </button>
 
-                    <div className="corpus-card-hint">
-                      {showHint && !submitted && !isPassed && !isRevealed && item.t
-                        ? item.t
-                        : !submitted && st.status === 'idle'
-                          ? isMobileDevice()
-                            ? '轻触格位输入单词 · 喇叭可重播'
-                            : 'Enter 验证 · Esc 显示答案 · Tab 重播'
+                    {(() => {
+                      const hintText =
+                        showHint && !submitted && !isPassed && !isRevealed && item.t
+                          ? item.t
                           : isWrong
-                            ? `拼写有误（${item.w.length} 字符），修改后${isMobileDevice() ? '点验证重试' : '按 Enter 重试'}`
+                            ? `拼写有误（${item.w.length} 字符）`
                             : isRevealed
-                              ? isMobileDevice() ? '点击下方继续下一词' : '按 Enter 进入下一词'
+                              ? isMobileDevice()
+                                ? '点击下方继续'
+                                : 'Enter 下一词'
                               : isPassed && isMistakeDrill && !st.hadMistake
                                 ? '已移出错词本'
-                                : ''}
-                    </div>
+                                : '';
+                      return hintText ? <div className="corpus-card-hint">{hintText}</div> : null;
+                    })()}
 
                     {(() => {
                       const rawTyped = inputs[activeIdx] || '';
@@ -1863,16 +1863,24 @@ export function CorpusDictation({
               )
             </button>
             <button
+              type="button"
+              className="icon-btn"
               disabled={!filteredMistakes.length || !!exporting}
+              title="导出错词 Excel (CSV)"
+              aria-label="导出错词 Excel"
               onClick={() => handleExportMistakesCsv(filteredMistakes, 'ielts-mistakes-all.csv')}
             >
-              导出 Excel
+              <IconExport size={15} />
             </button>
             <button
+              type="button"
+              className="icon-btn"
               disabled={!filteredMistakes.length || !!exporting}
+              title="导出错词朗读音频 (WAV)"
+              aria-label="导出错词音频"
               onClick={() => handleExportMistakesAudio(filteredMistakes, 'ielts-mistakes-all.wav')}
             >
-              导出音频
+              <IconFolderAudio size={15} />
             </button>
           </div>
 
@@ -1941,7 +1949,15 @@ export function CorpusDictation({
         <div className="corpus-panel">
           <div className="corpus-controls">
             <strong>正确率历史（{persisted.history.length}）</strong>
-            <button onClick={() => setSubView('practice')}>返回听写</button>
+            <button
+              type="button"
+              className="icon-btn"
+              title="返回听写"
+              aria-label="返回听写"
+              onClick={() => setSubView('practice')}
+            >
+              <IconClose size={15} />
+            </button>
           </div>
           {!persisted.history.length ? (
             <div className="corpus-empty">暂无提交记录。</div>
@@ -1983,7 +1999,15 @@ export function CorpusDictation({
         <div className="corpus-panel corpus-import">
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <h3>导入自定义词单</h3>
-            <button onClick={() => setSubView('practice')}>返回听写</button>
+            <button
+              type="button"
+              className="icon-btn"
+              title="返回听写"
+              aria-label="返回听写"
+              onClick={() => setSubView('practice')}
+            >
+              <IconClose size={15} />
+            </button>
           </div>
           <p className="corpus-tip">每行一个单词或短语，可用逗号分隔中文释义（如 <code>accommodation, 住宿</code>）。</p>
           <input

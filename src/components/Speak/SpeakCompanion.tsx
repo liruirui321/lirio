@@ -24,6 +24,7 @@ import {
   IconIncognito,
   IconKeyboard,
   IconMic,
+  IconNext,
   IconPause,
   IconPhone,
   IconPlay,
@@ -2449,13 +2450,13 @@ export function SpeakCompanion({
                 />
                 <button
                   type="button"
-                  className="speak-draw-btn"
+                  className="icon-btn"
                   disabled={callActive}
                   title="随机抽一套题"
+                  aria-label="随机抽一套题"
                   onClick={handleDrawRandomMockSet}
                 >
-                  <IconShuffle size={13} />
-                  <span>抽题</span>
+                  <IconShuffle size={15} />
                 </button>
               </>
             )}
@@ -3138,7 +3139,15 @@ export function SpeakCompanion({
                   <IconChat size={16} />
                 </button>
               )}
-              <button onClick={() => setSubView('call')}>返回</button>
+              <button
+                type="button"
+                className="icon-btn"
+                title="返回通话"
+                aria-label="返回通话"
+                onClick={() => setSubView('call')}
+              >
+                <IconClose size={16} />
+              </button>
               <button
                 className="primary"
                 onClick={() => {
@@ -3213,7 +3222,7 @@ export function SpeakCompanion({
             return (
               <div className="session-rhythm-card">
                 <div className="speak-subhead" style={{ marginBottom: 4, flexWrap: 'wrap', gap: 10 }}>
-                  <h3>语流停顿图谱（直观标出卡壳位置 · 点停顿胶囊跳听，或原地重说压短停顿）</h3>
+                  <h3>语流停顿图谱</h3>
                   <div className="fluency-metrics-row compact">
                     <span>均速 <b>{avgWpm > 0 ? `${avgWpm} WPM` : '—'}</b></span>
                     <span>连续词长 <b>{avgMlr} 词</b></span>
@@ -3312,13 +3321,15 @@ export function SpeakCompanion({
                             )}
                             <button
                               type="button"
-                              className="study-filter-pill"
+                              className="icon-btn"
+                              title="详细诊断与改写"
+                              aria-label="详细诊断与改写"
                               onClick={() => {
                                 stopInlinePlay();
                                 setSelectedReviewTurnId(t.id);
                               }}
                             >
-                              详细诊断 ›
+                              <IconNext size={14} />
                             </button>
                           </div>
                         </div>
@@ -3353,7 +3364,7 @@ export function SpeakCompanion({
           {activeReview.qaPolishes && activeReview.qaPolishes.length > 0 && (
             <div className="qa-polish-section">
               <div className="speak-subhead" style={{ marginBottom: 8 }}>
-                <h3>逐题润色示范（{activeReview.qaPolishes.length} 题 · 保留你的原意升档）</h3>
+                <h3>逐题润色示范 ({activeReview.qaPolishes.length})</h3>
               </div>
               <div className="qa-polish-grid">
                 {activeReview.qaPolishes.map((qp, idx) => (
@@ -3481,8 +3492,8 @@ export function SpeakCompanion({
                 onClick={() => setShowTranscript((v) => !v)}
               >
                 {showTranscript
-                  ? `收起本场完整对话原文 (${activeReview.turns.length} 轮)`
-                  : `展开本场完整对话原文 (${activeReview.turns.length} 轮 · 支持划词翻译收录)`}
+                  ? `收起对话原文 (${activeReview.turns.length} 轮)`
+                  : `完整对话原文 (${activeReview.turns.length} 轮)`}
               </button>
               {showTranscript && (
                 <div className="qa-transcript-list chat-style">
@@ -3563,16 +3574,28 @@ export function SpeakCompanion({
                   menuWidth={280}
                   onChange={(v) => updatePersisted((prev) => ({ ...prev, activeDeckId: v }))}
                 />
-                <button type="button" className="primary" onClick={handleUploadDeck}>
-                  <IconUpload size={14} style={{ marginRight: 6, verticalAlign: '-2px' }} />
-                  上传本地题单
+                <button
+                  type="button"
+                  className="icon-btn primary"
+                  title="上传本地题单"
+                  aria-label="上传本地题单"
+                  onClick={handleUploadDeck}
+                >
+                  <IconUpload size={15} />
                 </button>
-                <button type="button" onClick={() => setShowPasteBox((s) => !s)}>
-                  {showPasteBox ? '收起粘贴框' : '粘贴文本导入'}
+                <button
+                  type="button"
+                  className={`icon-btn${showPasteBox ? ' active' : ''}`}
+                  title={showPasteBox ? '收起粘贴框' : '粘贴文本导入'}
+                  aria-label="粘贴文本导入"
+                  onClick={() => setShowPasteBox((s) => !s)}
+                >
+                  <IconClipboard size={15} />
                 </button>
                 <button
                   type="button"
                   disabled={!activeDeck?.items.length}
+                  title="随机抽取 Part 1–3 全真连考"
                   onClick={() => {
                     const fresh = buildFullMockQueue(activeDeck, {
                       practicedTopics: persisted.practicedTopics,
@@ -3580,7 +3603,8 @@ export function SpeakCompanion({
                     handleStartFullMock(activeDeck, fresh);
                   }}
                 >
-                  随机全真连考
+                  <IconShuffle size={14} style={{ marginRight: 6, verticalAlign: '-2px' }} />
+                  全真连考
                 </button>
               </div>
 
@@ -3831,7 +3855,7 @@ export function SpeakCompanion({
                   return (
                     <div className="memory-section memory-section-wide">
                       <h4>
-                        <span>单词本高频易错词（只读同步 · 对话时自然带练）</span>
+                        <span>单词本高频易错词</span>
                         <small>{wordMistakes.length}</small>
                       </h4>
                       {wordMistakes.length === 0 ? (
@@ -3863,12 +3887,7 @@ export function SpeakCompanion({
       {subView === 'fluency' && (
         <div className="corpus-panel speak-fluency-panel">
           <div className="speak-subhead" style={{ maxWidth: 920, margin: '0 auto 14px' }}>
-            <div>
-              <h3>口语停顿与语流诊断</h3>
-              <p className="study-section-meta" style={{ marginTop: 2 }}>
-                毫秒级停顿聚类 · 原句脱敏重说 · 弱点自动同步给语音助手
-              </p>
-            </div>
+            <h3>口语停顿与语流诊断</h3>
             <button className="icon-btn" title="返回" aria-label="返回" onClick={() => setSubView('call')}>
               <IconClose size={15} />
             </button>

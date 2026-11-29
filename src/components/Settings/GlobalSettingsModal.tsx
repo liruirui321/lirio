@@ -70,7 +70,17 @@ import {
   subscribeUpdateState,
   type UpdateState,
 } from '../../services/updaterService';
-import { IconCheck, IconClose, IconCopy, IconEye, IconUpload } from '../Icons';
+import {
+  IconCheck,
+  IconClose,
+  IconCopy,
+  IconEdit,
+  IconExport,
+  IconEye,
+  IconFolderOpen,
+  IconReplay,
+  IconUpload,
+} from '../Icons';
 
 export type GlobalSettingsTab = 'ai' | 'data' | 'feedback';
 
@@ -178,7 +188,6 @@ export function GlobalSettingsModal({
   const [migrateOnSwitch, setMigrateOnSwitch] = useState(true);
   const [storageBusy, setStorageBusy] = useState(false);
   const [typingSound, setTypingSound] = useState<boolean>(() => isTypingSoundEnabled());
-  const [showGuide, setShowGuide] = useState<boolean>(false);
   const [updateState, setUpdateState] = useState<UpdateState>(() => getUpdateState());
   const [micStatus, setMicStatus] = useState<MicPermissionStatus>('prompt');
   const [micBusy, setMicBusy] = useState(false);
@@ -209,7 +218,6 @@ export function GlobalSettingsModal({
     if (!isOpen) return;
     setPersisted(loadSpeakState());
     setTypingSound(isTypingSoundEnabled());
-    setShowGuide(false);
     setUpdateState(getUpdateState());
     void initAppVersion();
     getStorageInfo().then(setStorageInfo).catch(() => {});
@@ -818,7 +826,7 @@ export function GlobalSettingsModal({
                         disabled={syncBusy}
                         onClick={() => void handlePushCloudSync()}
                       >
-                        {syncBusy ? '同步中…' : '立即同步到云端'}
+                        {syncBusy ? '同步中…' : '上传同步'}
                       </button>
                       <button
                         type="button"
@@ -826,7 +834,7 @@ export function GlobalSettingsModal({
                         disabled={syncBusy}
                         onClick={() => void handlePullCloudSync()}
                       >
-                        从云端恢复
+                        云端恢复
                       </button>
                     </div>
                   </div>
@@ -852,15 +860,6 @@ export function GlobalSettingsModal({
                       />
                       云端语音
                     </label>
-                  </div>
-                  <div style={{ fontSize: 11.5, color: 'var(--muted)', marginTop: -4, lineHeight: 1.5 }}>
-                    开启后使用云端语音与转写；关闭后使用本机语音与转写。
-                  </div>
-
-                  <div className="import-modal-actions">
-                    <button type="button" className="primary" onClick={onClose}>
-                      完成
-                    </button>
                   </div>
                 </>
               )
@@ -1114,28 +1113,43 @@ export function GlobalSettingsModal({
                         <div className="storage-path-actions">
                           <button
                             type="button"
+                            className="icon-btn"
+                            title="更改目录"
+                            aria-label="更改目录"
                             disabled={storageBusy}
                             onClick={() => void handleChangeStorageDir()}
                           >
-                            {storageBusy ? '处理中…' : '更改目录'}
+                            <IconEdit size={15} />
                           </button>
                           <button
                             type="button"
+                            className="icon-btn"
+                            title="打开文件夹"
+                            aria-label="打开文件夹"
                             disabled={storageBusy}
                             onClick={() => void handleOpenStorageDir()}
                           >
-                            打开文件夹
+                            <IconFolderOpen size={15} />
                           </button>
-                          <button type="button" onClick={() => void handleCopyStorageDir()}>
-                            复制路径
+                          <button
+                            type="button"
+                            className="icon-btn"
+                            title="复制路径"
+                            aria-label="复制路径"
+                            onClick={() => void handleCopyStorageDir()}
+                          >
+                            <IconCopy size={15} />
                           </button>
                           {storageInfo.isCustom && (
                             <button
                               type="button"
+                              className="icon-btn"
+                              title="恢复默认目录"
+                              aria-label="恢复默认目录"
                               disabled={storageBusy}
                               onClick={() => void handleResetStorageDir()}
                             >
-                              恢复默认
+                              <IconReplay size={15} />
                             </button>
                           )}
                         </div>
@@ -1156,11 +1170,25 @@ export function GlobalSettingsModal({
               <div className="settings-row-between">
                 <span className="settings-section-title">数据</span>
                 <div style={{ display: 'flex', gap: 8 }}>
-                  <button type="button" disabled={busyData} onClick={() => void handleExportBackup()}>
-                    导出备份
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    title="导出备份"
+                    aria-label="导出备份"
+                    disabled={busyData}
+                    onClick={() => void handleExportBackup()}
+                  >
+                    <IconExport size={15} />
                   </button>
-                  <button type="button" disabled={busyData} onClick={() => void handleImportBackup()}>
-                    导入恢复
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    title="导入恢复"
+                    aria-label="导入恢复"
+                    disabled={busyData}
+                    onClick={() => void handleImportBackup()}
+                  >
+                    <IconUpload size={15} />
                   </button>
                 </div>
               </div>
@@ -1252,44 +1280,6 @@ export function GlobalSettingsModal({
                 )}
               </div>
 
-              <div className="settings-row-between">
-                <div className="settings-version-meta">
-                  <span className="settings-section-title">说明</span>
-                  <small>数据存储与语音模式</small>
-                </div>
-                <button type="button" onClick={() => setShowGuide((v) => !v)}>
-                  {showGuide ? '收起' : '查看'}
-                </button>
-              </div>
-            </div>
-
-            {showGuide && (
-              <div className="settings-guide-card">
-                <div className="guide-block">
-                  <strong>本地优先与云端双同步</strong>
-                  <p>
-                    精听进度、单词记录、错词本与收藏均优先保存在本地；登录账号后会自动同步到云端，更换设备或重装后可随时恢复。
-                  </p>
-                </div>
-                <div className="guide-block">
-                  <strong>本地与云端语音</strong>
-                  <p>
-                    日常学习功能均可本地运行；也可按需开启云端语音与转写，设备缺少本地语音组件时可直接联网使用。
-                  </p>
-                </div>
-              </div>
-            )}
-
-            <div className="import-modal-actions">
-              <button
-                type="button"
-                className="icon-action-btn primary"
-                title="完成"
-                aria-label="完成"
-                onClick={onClose}
-              >
-                <IconCheck size={18} />
-              </button>
             </div>
           </div>
         )}

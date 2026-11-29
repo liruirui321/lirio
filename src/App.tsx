@@ -1121,33 +1121,18 @@ export default function App() {
 
         <span className="toolbar-divider" />
 
-        {accountState.user ? (
-          <button
-            type="button"
-            className="account-topbar-pill"
-            title="账号与云同步"
-            aria-label="个人账号与设置"
-            onClick={() => {
-              setSettingsTab('ai');
-              setSettingsOpen(true);
-            }}
-          >
-            <IconUser size={15} />
-            <span>{accountState.user.name}</span>
-          </button>
-        ) : (
-          <button
-            className={`icon-btn${settingsOpen && settingsTab === 'ai' ? ' active' : ''}`}
-            title="账号、云同步与设置"
-            aria-label="账号与设置"
-            onClick={() => {
-              setSettingsTab('ai');
-              setSettingsOpen(true);
-            }}
-          >
-            <IconUser size={17} />
-          </button>
-        )}
+        <button
+          type="button"
+          className={`icon-btn${(settingsOpen && settingsTab === 'ai') || accountState.user ? ' active' : ''}`}
+          title={accountState.user ? `${accountState.user.name} · 账号与云同步` : '账号、云同步与设置'}
+          aria-label="账号与设置"
+          onClick={() => {
+            setSettingsTab('ai');
+            setSettingsOpen(true);
+          }}
+        >
+          <IconUser size={17} />
+        </button>
 
         <button
           className={`icon-btn${settingsOpen && settingsTab === 'data' ? ' active' : ''}`}
@@ -1183,7 +1168,6 @@ export default function App() {
               <IconLirioMark size={76} className="brand-icon-lg" />
             </div>
             <h1>Lirio</h1>
-            <p>精听 · 拼写 · 对话</p>
           </div>
           <div className="home-grid">
             <button type="button" className="home-card" onClick={() => void handleEnterListening(true)}>
@@ -1191,7 +1175,6 @@ export default function App() {
                 <IconHeadphones size={26} />
               </span>
               <strong>听力</strong>
-              <small>精听材料库、播客与逐句跟读</small>
               <div className="home-card-progress">
                 <div className="home-progress-row">
                   <span className="home-progress-label">{homeCards.listening.label}</span>
@@ -1212,7 +1195,6 @@ export default function App() {
                 <IconCorpus size={26} />
               </span>
               <strong>单词</strong>
-              <small>雅思高频词卡听写与错词本</small>
               <div className="home-card-progress">
                 <div className="home-progress-row">
                   <span className="home-progress-label">{homeCards.words.label}</span>
@@ -1233,7 +1215,6 @@ export default function App() {
                 <IconChat size={26} />
               </span>
               <strong>对话</strong>
-              <small>双语语音伴侣与雅思考官</small>
               <div className="home-card-progress">
                 <div className="home-progress-row">
                   <span className="home-progress-label">{homeCards.speak.label}</span>
@@ -1252,13 +1233,14 @@ export default function App() {
           <button
             type="button"
             className="home-community-pill"
+            title="扫码入群与反馈"
             onClick={() => {
               setSettingsTab('feedback');
               setSettingsOpen(true);
             }}
           >
             <span className="home-community-dot" aria-hidden="true" />
-            <span>QQ 交流群 966587892 · 扫码入群与反馈</span>
+            <span>QQ 群 966587892</span>
             <span className="home-community-arrow" aria-hidden="true">›</span>
           </button>
         </div>

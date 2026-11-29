@@ -436,17 +436,14 @@ export function FluencyAnalyticsPanel({
           <strong className="study-kpi-val">
             {report.avgWpm > 0 ? `${report.avgWpm} WPM` : '—'}
           </strong>
-          <span className="study-kpi-sub">净发音语速（去除沉默）</span>
         </div>
         <div className="study-kpi-card">
           <span className="study-kpi-label">平均连续词长</span>
           <strong className="study-kpi-val">{report.avgMlr} 词</strong>
-          <span className="study-kpi-sub">每遇到停顿前平均输出词数</span>
         </div>
         <div className="study-kpi-card">
           <span className="study-kpi-label">卡壳频率</span>
           <strong className="study-kpi-val">{report.stallsPerMin} 次/分</strong>
-          <span className="study-kpi-sub">含构思犹豫、长断层与填充词</span>
         </div>
         <div className="study-kpi-card">
           <span className="study-kpi-label">最长单次停顿</span>
@@ -462,9 +459,9 @@ export function FluencyAnalyticsPanel({
       <section className="study-stats-section" aria-label="停顿根因聚类">
         <div className="study-section-head">
           <h2>停顿根因聚类分析</h2>
-          <span className="study-section-meta">
-            {backfilling ? '正在回溯分析本地原声…' : '点击分类展开典型卡壳现场与原声跳听'}
-          </span>
+          {backfilling && (
+            <span className="study-section-meta">正在回溯分析本地原声…</span>
+          )}
         </div>
 
         {report.clusters.length === 0 ? (
@@ -540,7 +537,6 @@ export function FluencyAnalyticsPanel({
         <section className="study-stats-section" aria-label="高频卡壳话题热区">
           <div className="study-section-head">
             <h2>话题与场景卡壳分布</h2>
-            <span className="study-section-meta">按每分钟卡壳频率降序排列</span>
           </div>
           <div className="study-table-wrap">
             <table className="study-table">
@@ -589,23 +585,15 @@ export function FluencyAnalyticsPanel({
 
       <section className="study-stats-section" aria-label="卡壳原句脱敏重说">
         <div className="study-section-head">
-          <h2>语音助手自适应带练 · 卡壳原句脱敏重说</h2>
+          <h2>卡壳原句脱敏重说</h2>
           <button
             type="button"
             className={`study-filter-pill${autoEnabled ? ' active' : ''}`}
+            title="开启后语音助手会在闲聊中自动针对你的停顿弱点进行引导带练"
             onClick={toggleAutoCoaching}
           >
-            {autoEnabled ? '自动融入聊天：已开启' : '自动融入聊天：已暂停'}
+            {autoEnabled ? '融入陪练：开' : '融入陪练：关'}
           </button>
-        </div>
-
-        <div className={`fluency-sync-banner${autoEnabled ? ' active' : ''}`}>
-          <span className="fluency-sync-dot" aria-hidden="true" />
-          <span>
-            {autoEnabled
-              ? '已自动沉淀给语音助手 · 平时聊天会自动按你的停顿弱点引导带练；下方为你最卡壳的真实原句，可直接原地重说压短停顿。'
-              : '已暂停自动带练 · 开启后语音助手会在闲聊中自动针对你的卡壳弱点进行引导。'}
-          </span>
         </div>
 
         {drillError && (
