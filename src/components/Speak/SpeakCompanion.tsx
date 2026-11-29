@@ -1,6 +1,11 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from 'react';
-import { warmDirectConnection } from '../../services/accountService';
+import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
+import { bytesToBase64, warmDirectConnection } from '../../services/accountService';
 import { setNativeKeepScreenOn } from '../../services/platform';
+import { recordStudySeconds } from '../../services/studyTimeService';
+import { loadTurnAudioUrl, saveTurnAudio } from '../../services/turnAudioStore';
+import { StudyHeatmap } from '../StudyHeatmap';
 import { CustomSelect, type SelectOption } from '../Corpus/CustomSelect';
 import {
   IconBookmark,
@@ -26,11 +31,15 @@ import {
 import {
   COMPANION_PERSONAS,
   EMPTY_USER_MEMORY,
+  QwenRealtimeAudioPlayer,
   SPEAK_LEVELS,
   SPEAK_TOPICS,
   VadVoiceRecorder,
   addPhraseToWordModule,
+  analyzeSingleTurn,
+  assessPronunciationWithSoe,
   buildCompanionOpener,
+  buildCompanionPromptForRealtime,
   buildExaminerOpener,
   buildFullMockQueue,
   createStreamAsrSession,
@@ -68,6 +77,7 @@ import {
   type SpeakSessionRecord,
   type SpeakTurn,
   type StreamAsrSession,
+  type TurnReviewData,
   type UserMemoryProfile,
 } from '../../services/speakService';
 
@@ -115,6 +125,7 @@ export function SpeakCompanion({
   const activePersonaId: CompanionPersonaId = persisted.activePersonaId || 'clara';
   const activePersona = useMemo(() => getCompanionPersona(activePersonaId), [activePersonaId]);
   const callViewMode: CallViewMode = persisted.callViewMode === 'phone' ? 'phone' : 'chat';
+  const inputMode: 'vad' | 'ptt' = persisted.inputMode === 'ptt' ? 'ptt' : 'vad';
   const latestCompanionSession = useMemo(
     () => persisted.sessions.find((s) => s.mode === 'companion' && Array.isArray(s.turns) && s.turns.length > 0) || null,
     [persisted.sessions],
@@ -144,6 +155,17 @@ export function SpeakCompanion({
   const [activeReview, setActiveReview] = useState<SpeakSessionRecord | null>(null);
   const [savedPhrases, setSavedPhrases] = useState<Record<string, boolean>>({});
   const [showTranscript, setShowTranscript] = useState<boolean>(false);
+  const [selectedReviewTurnId, setSelectedReviewTurnId] = useState<string | null>(null);
+  const [drawerAudioUrl, setDrawerAudioUrl] = useState<string | null>(null);
+  const [drawerShadowing, setDrawerShadowing] = useState<{ key: string; res?: ShadowingResult } | null>(null);
+
+  // Push-to-Talk state
+  const [pttRecording, setPttRecording] = useState<boolean>(false);
+  const [pttLocked, setPttLocked] = useState<boolean>(false);
+  const [pttPaused, setPttPaused] = useState<boolean>(false);
+  const [pttCancelling, setPttCancelling] = useState<boolean>(false);
+  const [pttSeconds, setPttSeconds] = useState<number>(0);
+  const [pttPreviewPlaying, setPttPreviewPlaying] = useState<boolean>(false);
 
   // Part 2 Cue Card timers (60s prep, 120s talk)
   const [part2PrepLeft, setPart2PrepLeft] = useState<number>(60);
@@ -226,6 +248,17 @@ export function SpeakCompanion({
   const recorderRef = useRef<VadVoiceRecorder | null>(null);
   const streamSessionRef = useRef<StreamAsrSession | null>(null);
   const shadowRecorderRef = useRef<VadVoiceRecorder | null>(null);
+  const inputModeRef = useRef<'vad' | 'ptt'>(inputMode);
+  const pttTimerRef = useRef<number | null>(null);
+  const pttStartXYRef = useRef<{ x: number; y: number } | null>(null);
+  const pttCancellingRef = useRef<boolean>(false);
+  const pttLockedRef = useRef<boolean>(false);
+  const pttPreviewAudioRef = useRef<HTMLAudioElement | null>(null);
+  const qwenActiveRef = useRef<boolean>(false);
+  const qwenPlayerRef = useRef<QwenRealtimeAudioPlayer | null>(null);
+  const qwenPendingUserTurnIdRef = useRef<string | null>(null);
+  const qwenAiTurnIdRef = useRef<string | null>(null);
+  const qwenAiTextRef = useRef<string>('');
   const mockQueueRef = useRef<IeltsQuestionItem[]>([]);
   const mockStepRef = useRef<number>(0);
   const stageStartTurnIdxRef = useRef<number>(0);
@@ -247,6 +280,9 @@ export function SpeakCompanion({
   useEffect(() => { topicIdRef.current = topicId; }, [topicId]);
   useEffect(() => { personaRef.current = activePersona; }, [activePersona]);
   useEffect(() => { incognitoRef.current = incognito; }, [incognito]);
+  useEffect(() => { inputModeRef.current = inputMode; }, [inputMode]);
+  useEffect(() => { pttCancellingRef.current = pttCancelling; }, [pttCancelling]);
+  useEffect(() => { pttLockedRef.current = pttLocked; }, [pttLocked]);
   useEffect(() => { latestCompanionSessionRef.current = latestCompanionSession; }, [latestCompanionSession]);
   useEffect(() => { questionRef.current = activeQuestion; }, [activeQuestion]);
   useEffect(() => { part2DoneRef.current = part2MonologueDone; }, [part2MonologueDone]);
@@ -316,6 +352,21 @@ export function SpeakCompanion({
     recorderRef.current = null;
     const sess = streamSessionRef.current;
     streamSessionRef.current = null;
+    if (pttTimerRef.current !== null) {
+      window.clearInterval(pttTimerRef.current);
+      pttTimerRef.current = null;
+    }
+    if (pttPreviewAudioRef.current) {
+      pttPreviewAudioRef.current.pause();
+      pttPreviewAudioRef.current.src = '';
+      pttPreviewAudioRef.current = null;
+    }
+    setPttPreviewPlaying(false);
+    setPttRecording(false);
+    setPttLocked(false);
+    setPttPaused(false);
+    setPttCancelling(false);
+    setPttSeconds(0);
     setMicLevel(0);
     setHeardVoice(false);
     setLiveUserText('');
@@ -324,6 +375,62 @@ export function SpeakCompanion({
     }
     if (rec) await rec.cancel();
   }, []);
+
+  const updateTurnById = useCallback((turnId: string, patch: Partial<SpeakTurn>) => {
+    const updater = (prev: SpeakTurn[]) =>
+      prev.map((t) => (t.id === turnId ? { ...t, ...patch } : t));
+    turnsRef.current = updater(turnsRef.current);
+    setTurns((prev) => updater(prev));
+    setActiveReview((prev) =>
+      prev ? { ...prev, turns: prev.turns.map((t) => (t.id === turnId ? { ...t, ...patch } : t)) } : prev,
+    );
+  }, []);
+
+  const runAsyncTurnReview = useCallback(
+    async (turnId: string, userText: string, prevAiPrompt: string, wav16k?: Uint8Array) => {
+      if (!userText.trim()) return;
+      try {
+        const [llmRes, soeRes] = await Promise.all([
+          analyzeSingleTurn(configRef.current, userText, prevAiPrompt, configRef.current.speakLevel || 'L2'),
+          wav16k && wav16k.length > 3244 ? assessPronunciationWithSoe(wav16k, userText) : Promise.resolve(null),
+        ]);
+        if (!llmRes && !soeRes) return;
+        const gScore = llmRes?.grammarScore ?? null;
+        const pScore = soeRes?.total ?? null;
+        const combinedScore =
+          gScore !== null && pScore !== null
+            ? Math.round((gScore + pScore) / 2)
+            : pScore ?? gScore;
+        const reviewData: TurnReviewData = {
+          combinedScore,
+          grammarScore: gScore,
+          grammarNote: llmRes?.grammarNote || '',
+          naturalRewrite: llmRes?.naturalRewrite || '',
+          advancedRewrite: llmRes?.advancedRewrite || '',
+          vocabItems: llmRes?.vocabItems || [],
+          pronunciation: soeRes,
+        };
+        updateTurnById(turnId, { review: reviewData });
+        if (activeSessionIdRef.current) {
+          const idNow = activeSessionIdRef.current;
+          updatePersisted((prev) => ({
+            ...prev,
+            sessions: prev.sessions.map((s) =>
+              s.id === idNow
+                ? {
+                    ...s,
+                    turns: s.turns.map((t) => (t.id === turnId ? { ...t, review: reviewData } : t)),
+                  }
+                : s,
+            ),
+          }));
+        }
+      } catch {
+        // Non-blocking background diagnosis
+      }
+    },
+    [updateTurnById, updatePersisted],
+  );
 
   const stopShadowRecorder = useCallback(async () => {
     const rec = shadowRecorderRef.current;
@@ -347,6 +454,12 @@ export function SpeakCompanion({
       recorderRef.current?.cancel();
       shadowRecorderRef.current?.cancel();
     };
+    if (qwenActiveRef.current) {
+      qwenActiveRef.current = false;
+      void invoke('qwen_rt_disconnect').catch(() => {});
+    }
+    void qwenPlayerRef.current?.close();
+    qwenPlayerRef.current = null;
   }, [stopAudio]);
 
   const getPlaybackOutput = useCallback((): { ctx: AudioContext; gain: GainNode } | null => {
@@ -520,6 +633,8 @@ export function SpeakCompanion({
     [stopAudio, playSingleAudioUrl],
   );
 
+  const processUserTurnInCallRef = useRef<(text: string, wav16k?: Uint8Array) => Promise<void>>(async () => {});
+
   const beginListeningTurn = useCallback(async () => {
     if (!callActiveRef.current || callPausedRef.current) return;
     await stopRecorder();
@@ -527,6 +642,11 @@ export function SpeakCompanion({
     setCallPhase('listening');
     setHeardVoice(false);
     setMicLevel(0);
+
+    // In Push-to-Talk mode, arm phase cleanly and wait for user hold/Space rather than auto-opening mic
+    if (inputModeRef.current === 'ptt') {
+      return;
+    }
 
     const isPart2Monologue =
       speakModeRef.current === 'examiner' &&
@@ -563,6 +683,9 @@ export function SpeakCompanion({
         },
         onAudioChunk: (pcm16k) => {
           streamSessionRef.current?.push(pcm16k);
+          if (qwenActiveRef.current) {
+            void invoke('qwen_rt_append_audio', { pcmBase64: bytesToBase64(pcm16k) }).catch(() => {});
+          }
         },
         onSpeechEnd: async (wav) => {
           if (!callActiveRef.current || callPausedRef.current) return;
@@ -581,7 +704,7 @@ export function SpeakCompanion({
             const text = await transcribeWithActiveStream(wav);
             setLiveUserText('');
             if (!callActiveRef.current || callPausedRef.current) return;
-            await processUserTurnInCall(text);
+            await processUserTurnInCallRef.current(text, wav);
           } catch (e) {
             setLiveUserText('');
             if (!callActiveRef.current || callPausedRef.current) return;
@@ -607,23 +730,193 @@ export function SpeakCompanion({
     }
   }, [stopRecorder]);
 
+  const startPttRecording = useCallback(async () => {
+    if (!callActiveRef.current || callPausedRef.current || recorderRef.current) return;
+    stopAudio();
+    qwenPlayerRef.current?.stop();
+    if (qwenActiveRef.current) {
+      void invoke('qwen_rt_cancel').catch(() => {});
+    }
+    setCallPhase('listening');
+    setPttCancelling(false);
+    setPttLocked(false);
+    setPttPaused(false);
+    setPttSeconds(0);
+    setPttRecording(true);
+    setLiveUserText('');
+    setHeardVoice(true);
+
+    if (pttTimerRef.current !== null) window.clearInterval(pttTimerRef.current);
+    const t0 = Date.now();
+    pttTimerRef.current = window.setInterval(() => {
+      setPttSeconds(Math.floor((Date.now() - t0) / 1000));
+    }, 500);
+
+    const rec = new VadVoiceRecorder();
+    rec.setMuted(mutedRef.current);
+    recorderRef.current = rec;
+    streamSessionRef.current?.cancel();
+    streamSessionRef.current = null;
+
+    try {
+      await rec.start({
+        silenceMs: 60000,
+        manualMode: true,
+        onLevel: (lvl) => setMicLevel(lvl),
+        onSpeechDetected: () => {
+          if (streamSessionRef.current) return;
+          const sess = createStreamAsrSession({
+            languageHints: ['en', 'zh'],
+            onPartial: (partial) => {
+              if (streamSessionRef.current === sess && callActiveRef.current && !callPausedRef.current) {
+                setLiveUserText(partial);
+              }
+            },
+          });
+          streamSessionRef.current = sess;
+        },
+        onAudioChunk: (pcm16k) => {
+          streamSessionRef.current?.push(pcm16k);
+          if (qwenActiveRef.current) {
+            void invoke('qwen_rt_append_audio', { pcmBase64: bytesToBase64(pcm16k) }).catch(() => {});
+          }
+        },
+        onSpeechEnd: () => {},
+      });
+    } catch (e) {
+      await stopRecorder();
+      setStatusMsg('无法开启麦克风：' + String(e));
+    }
+  }, [stopAudio, stopRecorder]);
+
+  const cancelPttRecording = useCallback(async () => {
+    if (qwenActiveRef.current) {
+      void invoke('qwen_rt_cancel').catch(() => {});
+    }
+    await stopRecorder();
+    if (callActiveRef.current && !callPausedRef.current) {
+      setCallPhase('listening');
+    }
+  }, [stopRecorder]);
+
+  const commitPttRecording = useCallback(async () => {
+    const rec = recorderRef.current;
+    if (!rec) return;
+    recorderRef.current = null;
+    if (pttTimerRef.current !== null) {
+      window.clearInterval(pttTimerRef.current);
+      pttTimerRef.current = null;
+    }
+    if (pttPreviewAudioRef.current) {
+      pttPreviewAudioRef.current.pause();
+      pttPreviewAudioRef.current.src = '';
+      pttPreviewAudioRef.current = null;
+    }
+    setPttPreviewPlaying(false);
+    setPttRecording(false);
+    setPttLocked(false);
+    setPttPaused(false);
+    setPttCancelling(false);
+    setPttSeconds(0);
+    setMicLevel(0);
+    setHeardVoice(false);
+    setCallPhase('transcribing');
+    try {
+      const wav = await rec.forceFinish();
+      if (!callActiveRef.current || callPausedRef.current) return;
+      if (wav.length < 400) {
+        streamSessionRef.current?.cancel();
+        streamSessionRef.current = null;
+        setLiveUserText('');
+        beginListeningTurn();
+        return;
+      }
+      const text = await transcribeWithActiveStream(wav);
+      setLiveUserText('');
+      if (!callActiveRef.current || callPausedRef.current) return;
+      await processUserTurnInCallRef.current(text, wav);
+    } catch (e) {
+      setLiveUserText('');
+      setStatusMsg(String(e));
+      if (callActiveRef.current && !callPausedRef.current) beginListeningTurn();
+    }
+  }, [beginListeningTurn, transcribeWithActiveStream]);
+
+  const handleTogglePttPreview = useCallback(async () => {
+    const rec = recorderRef.current;
+    if (!rec) return;
+    if (pttPreviewPlaying && pttPreviewAudioRef.current) {
+      pttPreviewAudioRef.current.pause();
+      pttPreviewAudioRef.current.src = '';
+      pttPreviewAudioRef.current = null;
+      setPttPreviewPlaying(false);
+      return;
+    }
+    if (!pttPaused) {
+      rec.pause();
+      setPttPaused(true);
+    }
+    const wav = await rec.getPreviewWav();
+    if (wav.length < 400) return;
+    const url = URL.createObjectURL(new Blob([new Uint8Array(wav)], { type: 'audio/wav' }));
+    const audio = new Audio(url);
+    pttPreviewAudioRef.current = audio;
+    setPttPreviewPlaying(true);
+    audio.onended = () => {
+      URL.revokeObjectURL(url);
+      if (pttPreviewAudioRef.current === audio) pttPreviewAudioRef.current = null;
+      setPttPreviewPlaying(false);
+    };
+    audio.onerror = () => {
+      URL.revokeObjectURL(url);
+      if (pttPreviewAudioRef.current === audio) pttPreviewAudioRef.current = null;
+      setPttPreviewPlaying(false);
+    };
+    await audio.play().catch(() => setPttPreviewPlaying(false));
+  }, [pttPaused, pttPreviewPlaying]);
+
   const processUserTurnInCall = useCallback(
-    async (text: string) => {
+    async (text: string, wav16k?: Uint8Array) => {
       const clean = text.trim();
       if (!clean) {
         if (callActiveRef.current) beginListeningTurn();
         return;
       }
       setStatusMsg('');
+      const prevAiPrompt =
+        [...turnsRef.current].reverse().find((t) => t.role === 'assistant')?.text || '';
+      const turnId = `u-${Date.now()}`;
+      const hasAudio = Boolean(wav16k && wav16k.length >= 400);
+      if (hasAudio && wav16k) {
+        void saveTurnAudio(turnId, wav16k);
+      }
       const userTurn: SpeakTurn = {
-        id: `u-${Date.now()}`,
+        id: turnId,
         role: 'user',
         text: clean,
         timestamp: Date.now(),
+        hasAudio,
       };
       const nextTurns = [...turnsRef.current, userTurn];
       turnsRef.current = nextTurns;
       setTurns(nextTurns);
+
+      if (!incognitoRef.current) {
+        void runAsyncTurnReview(turnId, clean, prevAiPrompt, wav16k);
+      }
+
+      if (qwenActiveRef.current && speakModeRef.current === 'companion') {
+        qwenPendingUserTurnIdRef.current = turnId;
+        qwenAiTurnIdRef.current = `a-${Date.now()}`;
+        qwenAiTextRef.current = '';
+        setCallPhase('thinking');
+        try {
+          await invoke('qwen_rt_commit');
+          return;
+        } catch {
+          qwenActiveRef.current = false;
+        }
+      }
 
       if (
         speakModeRef.current === 'examiner' &&
@@ -867,8 +1160,82 @@ export function SpeakCompanion({
         }
       }
     },
-    [stopAudio, playSingleAudioUrl, beginListeningTurn],
+    [stopAudio, playSingleAudioUrl, beginListeningTurn, runAsyncTurnReview],
   );
+
+  useEffect(() => {
+    processUserTurnInCallRef.current = processUserTurnInCall;
+  }, [processUserTurnInCall]);
+
+  useEffect(() => {
+    let unlisten: (() => void) | null = null;
+    void listen<{
+      type: 'ready' | 'audio' | 'assistant_delta' | 'user_text' | 'turn_complete' | 'error' | 'closed';
+      pcm_base64?: string;
+      delta?: string;
+      text?: string;
+      cancelled?: boolean;
+      failed?: boolean;
+      message?: string;
+    }>('qwen-rt-event', (ev) => {
+      if (!callActiveRef.current || !qwenActiveRef.current) return;
+      const p = ev.payload;
+      if (!p) return;
+      if (p.type === 'audio' && p.pcm_base64) {
+        if (!qwenPlayerRef.current) {
+          qwenPlayerRef.current = new QwenRealtimeAudioPlayer();
+        }
+        setCallPhase('ai_speaking');
+        qwenPlayerRef.current.enqueuePcm24kBase64(p.pcm_base64);
+      } else if (p.type === 'assistant_delta' && p.delta) {
+        qwenAiTextRef.current += p.delta;
+        const aiId = qwenAiTurnIdRef.current || `a-${Date.now()}`;
+        qwenAiTurnIdRef.current = aiId;
+        const curTurns = turnsRef.current;
+        const idx = curTurns.findIndex((t) => t.id === aiId);
+        const turn: SpeakTurn = {
+          id: aiId,
+          role: 'assistant',
+          text: qwenAiTextRef.current.trim(),
+          timestamp: idx >= 0 ? curTurns[idx].timestamp : Date.now(),
+        };
+        const nextList =
+          idx >= 0 ? curTurns.map((t, i) => (i === idx ? turn : t)) : [...curTurns, turn];
+        turnsRef.current = nextList;
+        setTurns(nextList);
+      } else if (p.type === 'user_text' && p.text && qwenPendingUserTurnIdRef.current) {
+        const clean = p.text.trim();
+        if (clean) {
+          updateTurnById(qwenPendingUserTurnIdRef.current, { text: clean });
+        }
+      } else if (p.type === 'turn_complete') {
+        qwenAiTurnIdRef.current = null;
+        qwenPendingUserTurnIdRef.current = null;
+        const waitFinish = () => {
+          if (!callActiveRef.current || callPausedRef.current) return;
+          void beginListeningTurn();
+        };
+        if (qwenPlayerRef.current?.isPlaying) {
+          qwenPlayerRef.current.onDrain = () => {
+            if (qwenPlayerRef.current) qwenPlayerRef.current.onDrain = undefined;
+            waitFinish();
+          };
+        } else {
+          waitFinish();
+        }
+      } else if (p.type === 'error' || p.type === 'closed') {
+        qwenActiveRef.current = false;
+        if (p.type === 'error' && p.message) {
+          setStatusMsg(p.message);
+        }
+      }
+    }).then((fn) => {
+      unlisten = fn;
+    });
+    return () => {
+      unlisten?.();
+    };
+  }, [beginListeningTurn, updateTurnById]);
 
   // Part 2 60s prep countdown -> auto enter speaking listening mode
   useEffect(() => {
@@ -979,6 +1346,37 @@ export function SpeakCompanion({
       setSubView('call');
       warmDirectConnection();
       warmupStreamAsr();
+
+      if (
+        modeToUse === 'companion' &&
+        configRef.current.voiceEngine === 'qwen_realtime' &&
+        configRef.current.qwenRealtimeApiKey?.trim()
+      ) {
+        const instructions = buildCompanionPromptForRealtime(
+          topicIdRef.current,
+          incognitoRef.current ? EMPTY_USER_MEMORY : memoryRef.current,
+          personaRef.current,
+          configRef.current.speakLevel || 'L2',
+          externalContextRef.current
+            ? `The user just finished listening to "${externalContextRef.current.title}". Transcript excerpt:\n${externalContextRef.current.excerpt}`
+            : undefined,
+        );
+        invoke<boolean>('qwen_rt_connect', {
+          apiKey: configRef.current.qwenRealtimeApiKey.trim(),
+          model: configRef.current.qwenRealtimeModel || 'qwen-audio-3.1-realtime-flash',
+          voice: configRef.current.qwenRealtimeVoice || 'Cherry',
+          instructions,
+          history: [{ role: 'assistant', text: opener }],
+        })
+          .then((ok) => {
+            if (ok && callActiveRef.current) qwenActiveRef.current = true;
+          })
+          .catch(() => {
+            qwenActiveRef.current = false;
+          });
+      } else {
+        qwenActiveRef.current = false;
+      }
 
       setCallPhase('ai_speaking');
       let finished = true;
@@ -1096,9 +1494,17 @@ export function SpeakCompanion({
         try {
           const wav = await rec.forceFinish();
           if (wav.length >= 400) {
-            const spoken = await transcribeVoice(wav);
-            const scored = scoreShadowing(targetText, spoken);
-            setShadowResults((prev) => ({ ...prev, [idx]: scored }));
+            recordStudySeconds('speak', Math.max(1, Math.round(wav.length / 32000)));
+            const [spoken, pronunciation] = await Promise.all([
+              transcribeVoice(wav),
+              assessPronunciationWithSoe(wav, targetText),
+            ]);
+            const scored = { ...scoreShadowing(targetText, spoken), pronunciation };
+            if (idx >= 0) {
+              setShadowResults((prev) => ({ ...prev, [idx]: scored }));
+            } else {
+              setDrawerShadowing({ key: `${idx}:${targetText}`, res: scored });
+            }
           }
         } catch (e) {
           setStatusMsg('跟读识别失败：' + String(e));
@@ -1125,9 +1531,17 @@ export function SpeakCompanion({
             if (wav.length < 400) return;
             setShadowingBusy(true);
             try {
-              const spoken = await transcribeVoice(wav);
-              const scored = scoreShadowing(targetText, spoken);
-              setShadowResults((prev) => ({ ...prev, [idx]: scored }));
+              recordStudySeconds('speak', Math.max(1, Math.round(wav.length / 32000)));
+              const [spoken, pronunciation] = await Promise.all([
+                transcribeVoice(wav),
+                assessPronunciationWithSoe(wav, targetText),
+              ]);
+              const scored = { ...scoreShadowing(targetText, spoken), pronunciation };
+              if (idx >= 0) {
+                setShadowResults((prev) => ({ ...prev, [idx]: scored }));
+              } else {
+                setDrawerShadowing({ key: `${idx}:${targetText}`, res: scored });
+              }
             } catch (e) {
               setStatusMsg('跟读识别失败：' + String(e));
             } finally {
@@ -1201,7 +1615,15 @@ export function SpeakCompanion({
     }
     if (callPhase === 'ai_speaking') {
       stopAudio();
+      qwenPlayerRef.current?.stop();
+      if (qwenActiveRef.current) void invoke('qwen_rt_cancel').catch(() => {});
       beginListeningTurn();
+    } else if (callPhase === 'listening' && inputModeRef.current === 'ptt') {
+      if (recorderRef.current) {
+        await commitPttRecording();
+      } else {
+        await startPttRecording();
+      }
     } else if (callPhase === 'listening' && recorderRef.current) {
       const rec = recorderRef.current;
       recorderRef.current = null;
@@ -1249,14 +1671,30 @@ export function SpeakCompanion({
       ) {
         return;
       }
-      if (callPhase === 'ai_speaking' || callPhase === 'part2_prep' || callPhase === 'listening') {
+      if (callPhase === 'ai_speaking' || callPhase === 'part2_prep') {
         e.preventDefault();
         handleOrbTapRef.current();
+      } else if (callPhase === 'listening' && inputModeRef.current !== 'ptt') {
+        e.preventDefault();
+        handleOrbTapRef.current();
+      } else if (callPhase === 'listening' && inputModeRef.current === 'ptt' && !pttRecording) {
+        e.preventDefault();
+        void startPttRecording();
+      }
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code === 'Space' && inputModeRef.current === 'ptt' && pttRecording && !pttLockedRef.current) {
+        e.preventDefault();
+        void commitPttRecording();
       }
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [subView, callActive, callPhase]);
+    window.addEventListener('keyup', onKeyUp);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+    };
+  }, [subView, callActive, callPhase, pttRecording, startPttRecording, commitPttRecording]);
 
   const handleResumeSession = useCallback(
     async (session: SpeakSessionRecord) => {
@@ -1328,6 +1766,11 @@ export function SpeakCompanion({
     setCallPhase('idle');
     stopAudio();
     await stopRecorder();
+    if (qwenActiveRef.current) {
+      qwenActiveRef.current = false;
+      void invoke('qwen_rt_disconnect').catch(() => {});
+    }
+    qwenPlayerRef.current?.stop();
 
     const modeNow = speakModeRef.current;
     if (modeNow === 'companion' && incognitoRef.current) {
@@ -1928,7 +2371,44 @@ export function SpeakCompanion({
               ) : (
                 <div key={t.id} className="speak-chat-row user">
                   <div className="speak-chat-meta">我</div>
-                  <div className="speak-bubble user">{t.text}</div>
+                  <div className="speak-user-bubble-col">
+                    <div className="speak-bubble user">{t.text}</div>
+                    {(t.hasAudio || t.review) && (
+                      <div className="speak-user-meta-bar">
+                        {t.review?.combinedScore !== null && t.review?.combinedScore !== undefined ? (
+                          <button
+                            type="button"
+                            className={`speak-score-badge ${
+                              t.review.combinedScore >= 80
+                                ? 'good'
+                                : t.review.combinedScore >= 65
+                                  ? 'mid'
+                                  : 'low'
+                            }`}
+                            title="查看发音与地道改写详情"
+                            onClick={() => {
+                              setDrawerShadowing(null);
+                              setSelectedReviewTurnId(t.id);
+                            }}
+                          >
+                            {t.review.combinedScore} 分
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            className="speak-score-badge pending"
+                            title="正在分析发音与表达…"
+                            onClick={() => {
+                              setDrawerShadowing(null);
+                              setSelectedReviewTurnId(t.id);
+                            }}
+                          >
+                            分析中
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
                 </div>
               ),
             )}
@@ -1984,23 +2464,171 @@ export function SpeakCompanion({
           )}
 
           <div className="speak-chat-controls">
-            <div className="speak-chat-orb-group">
-              <button
-                type="button"
-                className={`fluid-orb-wrap compact ${callPhase}`}
-                style={{ transform: `scale(${orbScale.toFixed(3)})` }}
-                disabled={reviewing || callPhase === 'transcribing' || callPhase === 'thinking'}
-                onClick={handleOrbTap}
-                title={phaseLabel}
-                aria-label={phaseLabel}
-              >
-                <span className="fluid-orb-halo" />
-                <span className="fluid-orb" />
-              </button>
-              <span className="speak-chat-status">{phaseLabel}</span>
-            </div>
+            {callActive && inputMode === 'ptt' && !callPaused ? (
+              <div className="ptt-bar">
+                {pttLocked ? (
+                  <div className="ptt-locked-row">
+                    <button
+                      type="button"
+                      className="ptt-action-btn"
+                      onClick={() => void handleTogglePttPreview()}
+                      title={pttPreviewPlaying ? '停止试听' : '暂停并试听录音'}
+                    >
+                      {pttPreviewPlaying ? <IconStop size={14} /> : <IconPlay size={14} />}
+                      <span>{pttPreviewPlaying ? '停止' : '试听'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="ptt-action-btn"
+                      onClick={() => {
+                        const rec = recorderRef.current;
+                        if (!rec) return;
+                        if (pttPaused) {
+                          rec.resume();
+                          setPttPaused(false);
+                        } else {
+                          rec.pause();
+                          setPttPaused(true);
+                        }
+                      }}
+                    >
+                      {pttPaused ? <IconMic size={14} /> : <IconPause size={14} />}
+                      <span>{pttPaused ? '继续' : '暂停'}</span>
+                    </button>
+                    <span className="ptt-timer">
+                      {Math.floor(pttSeconds / 60)}:{String(pttSeconds % 60).padStart(2, '0')}
+                    </span>
+                    <button
+                      type="button"
+                      className="ptt-action-btn danger"
+                      onClick={() => void cancelPttRecording()}
+                      title="放弃这段录音"
+                    >
+                      <IconClose size={14} />
+                      <span>作废</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="ptt-send-btn"
+                      onClick={() => void commitPttRecording()}
+                      title="发送给对方"
+                    >
+                      <IconSend size={14} />
+                      <span>发送</span>
+                    </button>
+                  </div>
+                ) : (
+                  <div className="ptt-hold-wrap">
+                    <button
+                      type="button"
+                      className={`ptt-hold-btn${pttRecording ? ' active' : ''}${pttCancelling ? ' cancelling' : ''}`}
+                      disabled={callPhase !== 'listening' && callPhase !== 'ai_speaking'}
+                      onPointerDown={(e) => {
+                        e.currentTarget.setPointerCapture(e.pointerId);
+                        pttStartXYRef.current = { x: e.clientX, y: e.clientY };
+                        void startPttRecording();
+                      }}
+                      onPointerMove={(e) => {
+                        if (!pttStartXYRef.current || !pttRecording || pttLockedRef.current) return;
+                        const dx = e.clientX - pttStartXYRef.current.x;
+                        const dy = e.clientY - pttStartXYRef.current.y;
+                        if (dy < -42) {
+                          setPttLocked(true);
+                          setPttCancelling(false);
+                          pttStartXYRef.current = null;
+                          return;
+                        }
+                        setPttCancelling(dx < -72);
+                      }}
+                      onPointerUp={() => {
+                        pttStartXYRef.current = null;
+                        if (!pttRecording || pttLockedRef.current) return;
+                        if (pttCancellingRef.current) {
+                          void cancelPttRecording();
+                        } else {
+                          void commitPttRecording();
+                        }
+                      }}
+                      onPointerCancel={() => {
+                        pttStartXYRef.current = null;
+                        if (pttRecording && !pttLockedRef.current) {
+                          void cancelPttRecording();
+                        }
+                      }}
+                    >
+                      <IconMic size={15} />
+                      <span>
+                        {pttCancelling
+                          ? '松开取消'
+                          : pttRecording
+                            ? `松开发送 · 左滑取消 · 上滑锁定 (${pttSeconds}s)`
+                            : '按住说话 · 可卡壳中英混说'}
+                      </span>
+                    </button>
+                    {pttRecording && (
+                      <button
+                        type="button"
+                        className="dock-circle sm"
+                        title="锁定免手持"
+                        aria-label="锁定免手持"
+                        onClick={() => setPttLocked(true)}
+                      >
+                        <IconCheck size={14} />
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="speak-chat-orb-group">
+                <button
+                  type="button"
+                  className={`fluid-orb-wrap compact ${callPhase}`}
+                  style={{ transform: `scale(${orbScale.toFixed(3)})` }}
+                  disabled={reviewing || callPhase === 'transcribing' || callPhase === 'thinking'}
+                  onClick={handleOrbTap}
+                  title={phaseLabel}
+                  aria-label={phaseLabel}
+                >
+                  <span className="fluid-orb-halo" />
+                  <span className="fluid-orb" />
+                </button>
+                <span className="speak-chat-status">{phaseLabel}</span>
+              </div>
+            )}
 
             <div className="speak-chat-dock">
+              <div className="seg-pill compact-seg" role="group" aria-label="收音方式">
+                <button
+                  type="button"
+                  className={inputMode === 'vad' ? 'active' : ''}
+                  title="自动检测停顿免手持"
+                  onClick={() => {
+                    if (pttRecording) void cancelPttRecording();
+                    inputModeRef.current = 'vad';
+                    updatePersisted((prev) => ({ ...prev, inputMode: 'vad' }));
+                    if (callActiveRef.current && !callPausedRef.current && callPhase === 'listening') {
+                      window.setTimeout(() => void beginListeningTurn(), 40);
+                    }
+                  }}
+                >
+                  免手持
+                </button>
+                <button
+                  type="button"
+                  className={inputMode === 'ptt' ? 'active' : ''}
+                  title="按住说话、不抢话"
+                  onClick={() => {
+                    inputModeRef.current = 'ptt';
+                    updatePersisted((prev) => ({ ...prev, inputMode: 'ptt' }));
+                    if (callActiveRef.current) {
+                      void stopRecorder();
+                    }
+                  }}
+                >
+                  按住说
+                </button>
+              </div>
               {callActive && (
                 <>
                   <button
@@ -2204,10 +2832,22 @@ export function SpeakCompanion({
                     </div>
                     {shadowRes && (
                       <div className="shadowing-feedback">
-                        <strong>跟读准确度 {shadowRes.accuracy}%</strong>
+                        <strong>
+                          跟读准确度 {shadowRes.accuracy}%
+                          {shadowRes.pronunciation ? ` · 声学 ${shadowRes.pronunciation.total} 分` : ''}
+                        </strong>
                         {shadowRes.spoken && <small>识别：{shadowRes.spoken}</small>}
                         {shadowRes.missingWords.length > 0 && (
                           <span className="shadowing-missing">漏读：{shadowRes.missingWords.join(', ')}</span>
+                        )}
+                        {shadowRes.pronunciation?.issues && shadowRes.pronunciation.issues.length > 0 && (
+                          <div className="phoneme-chips-row">
+                            {shadowRes.pronunciation.issues.map((iss, j) => (
+                              <span key={j} className="phoneme-chip">
+                                {iss.word} <code>{iss.phonetic}</code>
+                              </span>
+                            ))}
+                          </div>
                         )}
                       </div>
                     )}
@@ -2253,7 +2893,25 @@ export function SpeakCompanion({
                     t.role === 'user' ? (
                       <div key={t.id} className="speak-chat-row user">
                         <div className="speak-chat-meta">我</div>
-                        <div className="speak-bubble user">{t.text}</div>
+                        <div className="speak-user-bubble-col">
+                          <div className="speak-bubble user">{t.text}</div>
+                          {(t.hasAudio || t.review) && (
+                            <div className="speak-user-meta-bar">
+                              <button
+                                type="button"
+                                className="speak-score-badge"
+                                onClick={() => {
+                                  setDrawerShadowing(null);
+                                  setSelectedReviewTurnId(t.id);
+                                }}
+                              >
+                                {t.review?.combinedScore !== null && t.review?.combinedScore !== undefined
+                                  ? `${t.review.combinedScore} 分 · 原声复盘`
+                                  : '查看复盘'}
+                              </button>
+                            </div>
+                          )}
+                        </div>
                       </div>
                     ) : (
                       <div key={t.id} className="speak-chat-row ai">
@@ -2613,6 +3271,7 @@ export function SpeakCompanion({
               <IconClose size={15} />
             </button>
           </div>
+          <StudyHeatmap compact />
           {!persisted.sessions.length ? (
             <div className="corpus-empty">还没有记录。结束一通对话或模考后会自动沉淀在这里。</div>
           ) : (
@@ -2669,6 +3328,204 @@ export function SpeakCompanion({
           )}
         </div>
       )}
+
+      {selectedReviewTurnId && (() => {
+        const targetTurn =
+          turns.find((x) => x.id === selectedReviewTurnId) ||
+          activeReview?.turns.find((x) => x.id === selectedReviewTurnId);
+        if (!targetTurn) return null;
+        const rv = targetTurn.review;
+        const pron = rv?.pronunciation;
+        return (
+          <div
+            className="turn-review-backdrop"
+            onClick={() => {
+              if (drawerAudioUrl) URL.revokeObjectURL(drawerAudioUrl);
+              setDrawerAudioUrl(null);
+              setSelectedReviewTurnId(null);
+            }}
+          >
+            <div className="turn-review-drawer" onClick={(e) => e.stopPropagation()}>
+              <div className="turn-review-head">
+                <div className="turn-review-title">
+                  <strong>本轮表现诊断</strong>
+                  {rv?.combinedScore !== null && rv?.combinedScore !== undefined && (
+                    <span className="turn-review-total">{rv.combinedScore} 分</span>
+                  )}
+                </div>
+                <div className="turn-review-head-actions">
+                  {targetTurn.hasAudio && (
+                    <button
+                      type="button"
+                      className="turn-audio-btn"
+                      title="回放这一轮我的原声"
+                      onClick={async () => {
+                        const url = drawerAudioUrl || (await loadTurnAudioUrl(targetTurn.id));
+                        if (!url) {
+                          setStatusMsg('未找到本轮录音切片');
+                          return;
+                        }
+                        if (!drawerAudioUrl) setDrawerAudioUrl(url);
+                        const audio = new Audio(url);
+                        void audio.play();
+                      }}
+                    >
+                      <IconVolume size={14} />
+                      <span>原声复听</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    aria-label="关闭抽屉"
+                    onClick={() => {
+                      if (drawerAudioUrl) URL.revokeObjectURL(drawerAudioUrl);
+                      setDrawerAudioUrl(null);
+                      setSelectedReviewTurnId(null);
+                    }}
+                  >
+                    <IconClose size={15} />
+                  </button>
+                </div>
+              </div>
+
+              <div className="turn-review-original">{targetTurn.text}</div>
+
+              {pron && (
+                <div className="turn-pron-block">
+                  <div className="turn-pron-scores">
+                    <span>声学综合 <b>{pron.total}</b></span>
+                    {pron.accuracy !== null && <span>准确度 <b>{pron.accuracy}</b></span>}
+                    {pron.fluency !== null && <span>流利度 <b>{pron.fluency}</b></span>}
+                    {pron.completeness !== null && <span>完整度 <b>{pron.completeness}</b></span>}
+                  </div>
+                  {pron.issues.length > 0 && (
+                    <div className="phoneme-chips-row">
+                      {pron.issues.map((iss, i) => (
+                        <span key={i} className="phoneme-chip">
+                          {iss.word} <code>{iss.phonetic}</code>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {rv ? (
+                <div className="turn-rewrite-stack">
+                  {rv.grammarNote && (
+                    <div className="turn-grammar-note">
+                      {rv.grammarScore !== null && <b>语法 {rv.grammarScore} · </b>}
+                      {rv.grammarNote}
+                    </div>
+                  )}
+                  {rv.naturalRewrite && (
+                    <div className="turn-rewrite-card">
+                      <div className="turn-rewrite-top">
+                        <span className="takeaway-tag accent">地道改写</span>
+                        <div className="turn-rewrite-actions">
+                          <button
+                            type="button"
+                            className="icon-btn"
+                            title="朗读示范"
+                            onClick={() => void playTtsAndWait(rv.naturalRewrite)}
+                          >
+                            <IconVolume size={13} />
+                          </button>
+                          <button
+                            type="button"
+                            className={`icon-btn${shadowingIdx === -101 ? ' active' : ''}`}
+                            title="跟读打分"
+                            onClick={() => void handleToggleShadowing(-101, rv.naturalRewrite)}
+                          >
+                            {shadowingIdx === -101 ? <IconStop size={13} /> : <IconMic size={13} />}
+                          </button>
+                        </div>
+                      </div>
+                      <p>{rv.naturalRewrite}</p>
+                    </div>
+                  )}
+                  {rv.advancedRewrite && (
+                    <div className="turn-rewrite-card">
+                      <div className="turn-rewrite-top">
+                        <span className="takeaway-tag">高阶表达</span>
+                        <div className="turn-rewrite-actions">
+                          <button
+                            type="button"
+                            className="icon-btn"
+                            title="朗读示范"
+                            onClick={() => void playTtsAndWait(rv.advancedRewrite)}
+                          >
+                            <IconVolume size={13} />
+                          </button>
+                          <button
+                            type="button"
+                            className={`icon-btn${shadowingIdx === -102 ? ' active' : ''}`}
+                            title="跟读打分"
+                            onClick={() => void handleToggleShadowing(-102, rv.advancedRewrite)}
+                          >
+                            {shadowingIdx === -102 ? <IconStop size={13} /> : <IconMic size={13} />}
+                          </button>
+                        </div>
+                      </div>
+                      <p>{rv.advancedRewrite}</p>
+                    </div>
+                  )}
+                  {drawerShadowing?.res && (
+                    <div className="shadowing-feedback">
+                      <strong>
+                        跟读准确度 {drawerShadowing.res.accuracy}%
+                        {drawerShadowing.res.pronunciation
+                          ? ` · 声学 ${drawerShadowing.res.pronunciation.total} 分`
+                          : ''}
+                      </strong>
+                      {drawerShadowing.res.pronunciation?.issues &&
+                        drawerShadowing.res.pronunciation.issues.length > 0 && (
+                          <div className="phoneme-chips-row">
+                            {drawerShadowing.res.pronunciation.issues.map((iss, k) => (
+                              <span key={k} className="phoneme-chip">
+                                {iss.word} <code>{iss.phonetic}</code>
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                    </div>
+                  )}
+                  {rv.vocabItems.length > 0 && (
+                    <div className="turn-vocab-row">
+                      {rv.vocabItems.map((vc, idx) => {
+                        const saved = !!savedPhrases[vc.phrase];
+                        return (
+                          <button
+                            key={idx}
+                            type="button"
+                            className={`turn-vocab-chip${saved ? ' saved' : ''}`}
+                            title={saved ? '已收录至单词本' : '点击收录到生词本（后续对话自动复现）'}
+                            onClick={() => {
+                              addPhraseToWordModule(vc.phrase, vc.zh || vc.example);
+                              updatePersisted((prev) => ({
+                                ...prev,
+                                memory: mergeMemory(prev.memory, { targetPhrases: [vc.phrase] }),
+                              }));
+                              setSavedPhrases((prev) => ({ ...prev, [vc.phrase]: true }));
+                            }}
+                          >
+                            <span>{vc.phrase}</span>
+                            <small>{vc.zh}</small>
+                            {saved ? <IconCheck size={12} /> : <IconPlus size={12} />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="corpus-empty">正在后台分析本轮发音与表达，稍候几秒自动显示。</div>
+              )}
+            </div>
+          </div>
+        );
+      })()}
 
     </div>
   );

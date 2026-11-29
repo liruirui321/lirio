@@ -1044,19 +1044,21 @@ function getBeijingMonthKey(now = new Date()) {
   return `${bj.getUTCFullYear()}-${String(bj.getUTCMonth() + 1).padStart(2, '0')}`;
 }
 
-export function getMonthlyStreamAsrQuota(db, now = new Date()) {
+export function getMonthlyStreamAsrQuota(db, now = new Date(), scope = '') {
   const monthKey = getBeijingMonthKey(now);
+  const rowKey = scope ? `${scope}:${monthKey}` : monthKey;
   const row = db
     .prepare('SELECT sessions FROM stream_asr_quota WHERE month_key = ?')
-    .get(monthKey);
+    .get(rowKey);
   return {
     monthKey,
     used: Number(row?.sessions || 0),
   };
 }
 
-export function consumeMonthlyStreamAsrQuota(db, maxSessions, now = new Date()) {
+export function consumeMonthlyStreamAsrQuota(db, maxSessions, now = new Date(), scope = '') {
   const monthKey = getBeijingMonthKey(now);
+  const rowKey = scope ? `${scope}:${monthKey}` : monthKey;
   const safeMax = Number(maxSessions);
   if (!Number.isFinite(safeMax) || safeMax <= 0) {
     return { allowed: true, monthKey, used: 0, limit: 0 };
@@ -1066,17 +1068,17 @@ export function consumeMonthlyStreamAsrQuota(db, maxSessions, now = new Date()) 
     `INSERT INTO stream_asr_quota (month_key, sessions, updated_at)
      VALUES (?, 0, ?)
      ON CONFLICT(month_key) DO NOTHING`,
-  ).run(monthKey, ts);
+  ).run(rowKey, ts);
   const upd = db
     .prepare(
       `UPDATE stream_asr_quota
        SET sessions = sessions + 1, updated_at = ?
        WHERE month_key = ? AND sessions < ?`,
     )
-    .run(ts, monthKey, safeMax);
+    .run(ts, rowKey, safeMax);
   const row = db
     .prepare('SELECT sessions FROM stream_asr_quota WHERE month_key = ?')
-    .get(monthKey);
+    .get(rowKey);
   return {
     allowed: upd.changes > 0,
     monthKey,

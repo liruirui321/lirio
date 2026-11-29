@@ -17,6 +17,14 @@ import {
 } from './services/corpusService';
 import { loadSpeakState } from './services/speakService';
 import {
+  formatStudyDuration,
+  getTodayStudySummary,
+  loadStudyTimeState,
+  recordStudySeconds,
+  subscribeStudyTime,
+} from './services/studyTimeService';
+import { StudyHeatmap } from './components/StudyHeatmap';
+import {
   checkForAppUpdate,
   dismissUpdateToast,
   downloadAndInstallUpdate,
@@ -149,6 +157,8 @@ export default function App() {
   const [micBusy, setMicBusy] = useState(false);
   const [micError, setMicError] = useState('');
   const [speakCallActive, setSpeakCallActive] = useState(false);
+  const [studyTick, setStudyTick] = useState(0);
+  const lastUserActivityRef = useRef<number>(Date.now());
   const isMobile = useIsMobileLayout();
   const kbOpen = useKeyboardVisible();
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
@@ -225,6 +235,46 @@ export default function App() {
   );
   const handleConsumeWordsLaunch = useCallback(() => setWordsLaunch(null), []);
   const handleMistakesChanged = useCallback(() => setReminderTick((n) => n + 1), []);
+
+  useEffect(() => {
+    const unsubStudy = subscribeStudyTime(() => setStudyTick((t) => t + 1));
+    const bumpActivity = () => {
+      lastUserActivityRef.current = Date.now();
+    };
+    window.addEventListener('keydown', bumpActivity, { passive: true });
+    window.addEventListener('pointerdown', bumpActivity, { passive: true });
+    window.addEventListener('input', bumpActivity, { passive: true });
+    window.addEventListener('touchstart', bumpActivity, { passive: true });
+    const timer = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      const idleMs = Date.now() - lastUserActivityRef.current;
+      if (hub === 'speak') {
+        if (speakCallActive || idleMs < 60_000) {
+          // Active call counts continuously while visible; non-call review/prep counts when interacting
+          if (speakCallActive) recordStudySeconds('speak', 10);
+        }
+        return;
+      }
+      if (hub === 'listening') {
+        const playing = usePlayerStore.getState().isPlaying;
+        if (playing || (listeningMode !== 'library' && idleMs < 60_000)) {
+          recordStudySeconds('listening', 10);
+        }
+        return;
+      }
+      if (hub === 'words' && idleMs < 60_000) {
+        recordStudySeconds('words', 10);
+      }
+    }, 10_000);
+    return () => {
+      unsubStudy();
+      window.clearInterval(timer);
+      window.removeEventListener('keydown', bumpActivity);
+      window.removeEventListener('pointerdown', bumpActivity);
+      window.removeEventListener('input', bumpActivity);
+      window.removeEventListener('touchstart', bumpActivity);
+    };
+  }, [hub, listeningMode, speakCallActive]);
 
   const [asrBusy, setAsrBusy] = useState(false);
   useEffect(() => {
@@ -814,14 +864,15 @@ export default function App() {
   }
 
   const homeCards = useMemo<{
-    listening: HomeCardProgress;
-    words: HomeCardProgress;
-    speak: HomeCardProgress;
+    listening: HomeCardProgress & { todaySec: number };
+    words: HomeCardProgress & { todaySec: number };
+    speak: HomeCardProgress & { todaySec: number };
   }>(() => {
-    const empty: HomeCardProgress = { label: '暂未开始', value: '0%', pct: 0 };
+    const empty: HomeCardProgress & { todaySec: number } = { label: '暂未开始', value: '0%', pct: 0, todaySec: 0 };
     if (hub !== 'home') {
       return { listening: empty, words: empty, speak: empty };
     }
+    const todayStudy = getTodayStudySummary(loadStudyTimeState());
 
     let listening: HomeCardProgress = { label: '暂未开始', value: '—', pct: 0 };
     try {
@@ -891,8 +942,12 @@ export default function App() {
       }
     } catch {}
 
-    return { listening, words, speak };
-  }, [hub, stateTick]);
+    return {
+      listening: { ...listening, todaySec: todayStudy.listeningSec },
+      words: { ...words, todaySec: todayStudy.wordsSec },
+      speak: { ...speak, todaySec: todayStudy.speakSec },
+    };
+  }, [hub, stateTick, studyTick]);
 
   return (
     <div className="app-shell">
@@ -1106,7 +1161,11 @@ export default function App() {
               <div className="home-card-progress">
                 <div className="home-progress-row">
                   <span className="home-progress-label">{homeCards.listening.label}</span>
-                  <span className="home-progress-val">{homeCards.listening.value}</span>
+                  <span className="home-progress-val">
+                    {homeCards.listening.todaySec > 0
+                      ? `今日 ${formatStudyDuration(homeCards.listening.todaySec)} · ${homeCards.listening.value}`
+                      : homeCards.listening.value}
+                  </span>
                 </div>
                 <div className="home-progress-track">
                   <i className="home-progress-fill" style={{ width: `${homeCards.listening.pct}%` }} />
@@ -1123,7 +1182,11 @@ export default function App() {
               <div className="home-card-progress">
                 <div className="home-progress-row">
                   <span className="home-progress-label">{homeCards.words.label}</span>
-                  <span className="home-progress-val">{homeCards.words.value}</span>
+                  <span className="home-progress-val">
+                    {homeCards.words.todaySec > 0
+                      ? `今日 ${formatStudyDuration(homeCards.words.todaySec)} · ${homeCards.words.value}`
+                      : homeCards.words.value}
+                  </span>
                 </div>
                 <div className="home-progress-track">
                   <i className="home-progress-fill" style={{ width: `${homeCards.words.pct}%` }} />
@@ -1140,7 +1203,11 @@ export default function App() {
               <div className="home-card-progress">
                 <div className="home-progress-row">
                   <span className="home-progress-label">{homeCards.speak.label}</span>
-                  <span className="home-progress-val">{homeCards.speak.value}</span>
+                  <span className="home-progress-val">
+                    {homeCards.speak.todaySec > 0
+                      ? `今日 ${formatStudyDuration(homeCards.speak.todaySec)} · ${homeCards.speak.value}`
+                      : homeCards.speak.value}
+                  </span>
                 </div>
                 <div className="home-progress-track">
                   <i className="home-progress-fill" style={{ width: `${homeCards.speak.pct}%` }} />
@@ -1148,6 +1215,12 @@ export default function App() {
               </div>
             </button>
           </div>
+          <StudyHeatmap
+            onJumpModule={(mod) => {
+              if (mod === 'listening') void handleEnterListening(true);
+              else setHub(mod);
+            }}
+          />
           <button
             type="button"
             className="home-community-pill"

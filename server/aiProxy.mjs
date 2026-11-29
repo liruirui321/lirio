@@ -79,6 +79,20 @@ export async function forwardChatCompletion({ messages, temperature = 0.7, maxTo
         };
       });
       content = JSON.stringify({ items });
+    } else if (/naturalRewrite|advancedRewrite|grammarScore/i.test(sysText)) {
+      content = JSON.stringify({
+        grammarScore: 84,
+        grammarNote: '时态自然，可用更地道的口语动词替换',
+        naturalRewrite: 'I ended up grabbing coffee with a couple of friends.',
+        advancedRewrite: 'I wound up catching up with a few friends over coffee.',
+        vocabItems: [
+          {
+            phrase: 'catch up with',
+            zh: '叙旧、聊近况',
+            example: 'I wound up catching up with a few friends over coffee.',
+          },
+        ],
+      });
     } else if (/qaPolishes|takeaways|headline|phonetic/i.test(sysText)) {
       if (/phonetic/.test(sysText)) {
         content = JSON.stringify({ phonetic: '/səˈsteɪnəbl/', meaning: 'adj. 可持续的', note: '高频环保与经济话题词' });
@@ -885,4 +899,95 @@ export async function createStreamAsrToken({ userId } = {}) {
   const err = new Error('服务器尚未配置实时语音识别服务。');
   err.code = 'STREAM_ASR_NOT_CONFIGURED';
   throw err;
+}
+
+function sanitizeSoeRefText(raw) {
+  const clean = String(raw || '').trim();
+  if (!clean || /[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]/.test(clean)) {
+    return '';
+  }
+  return clean
+    .replace(/\{::[^}]*\}\}/g, ' ')
+    .replace(/[{}|@]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function createTencentSoeToken({ userId, referenceText } = {}) {
+  const appId = (process.env.LIRIO_TENCENT_SOE_APP_ID || process.env.LIRIO_TENCENT_ASR_APP_ID || '').trim();
+  const secretId = (process.env.LIRIO_TENCENT_SOE_SECRET_ID || process.env.LIRIO_TENCENT_ASR_SECRET_ID || '').trim();
+  const secretKey = (process.env.LIRIO_TENCENT_SOE_SECRET_KEY || process.env.LIRIO_TENCENT_ASR_SECRET_KEY || '').trim();
+  const expiresInSeconds = Math.min(3600, Math.max(60, Number(process.env.LIRIO_TENCENT_SOE_TOKEN_TTL || 1800)));
+
+  const cleanRef = sanitizeSoeRefText(referenceText);
+  const words = cleanRef ? cleanRef.split(' ').filter(Boolean) : [];
+  let mode = '4'; // free speech
+  let refParam = '';
+  let wantsIpa = false;
+  if (words.length > 0 && words.length <= 30) {
+    mode = '1'; // sentence with IPA
+    wantsIpa = true;
+    refParam = `{::cmd{F_IPA=true}}${words.join(' ')}`;
+  } else if (words.length > 30) {
+    mode = '2'; // paragraph capped to 120 words
+    refParam = words.slice(0, 120).join(' ');
+  }
+
+  if (isMockMode()) {
+    return {
+      provider: 'tencent_soe',
+      wsUrl: 'wss://soe.cloud.tencent.com/soe/api/1000000000?signature=mock',
+      wantsIpa,
+      evalMode: Number(mode),
+      expiresAt: Date.now() + expiresInSeconds * 1000,
+    };
+  }
+
+  if (!appId || !secretId || !secretKey) {
+    const err = new Error('服务器尚未配置腾讯云口语评测凭证。');
+    err.code = 'SOE_NOT_CONFIGURED';
+    throw err;
+  }
+
+  const timestamp = Math.floor(Date.now() / 1000) - 60;
+  const expired = timestamp + expiresInSeconds + 60;
+  const nonce = randomInt(100000, 999999999);
+  const voiceId = userId
+    ? `${String(userId).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 10)}_${randomUUID()}`
+    : randomUUID();
+
+  const params = {
+    eval_mode: mode,
+    expired: String(expired),
+    nonce: String(nonce),
+    rec_mode: '1',
+    score_coeff: '2.5',
+    secretid: secretId,
+    sentence_info_enabled: '0',
+    server_engine_type: '16k_en',
+    text_mode: '0',
+    timestamp: String(timestamp),
+    voice_format: '0',
+    voice_id: voiceId,
+  };
+  if (refParam) {
+    params.ref_text = refParam;
+  }
+
+  const sortedKeys = Object.keys(params).sort();
+  const rawQuery = sortedKeys.map((k) => `${k}=${params[k]}`).join('&');
+  const signStr = `soe.cloud.tencent.com/soe/api/${appId}?${rawQuery}`;
+  const signature = createHmac('sha1', secretKey).update(signStr).digest('base64');
+  const encodedQuery = sortedKeys
+    .map((k) => `${encodeURIComponent(k)}=${encodeURIComponent(params[k])}`)
+    .join('&');
+  const wsUrl = `wss://soe.cloud.tencent.com/soe/api/${appId}?${encodedQuery}&signature=${encodeURIComponent(signature)}`;
+
+  return {
+    provider: 'tencent_soe',
+    wsUrl,
+    wantsIpa,
+    evalMode: Number(mode),
+    expiresAt: expired * 1000,
+  };
 }

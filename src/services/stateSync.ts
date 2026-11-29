@@ -13,12 +13,13 @@ export interface StorageInfo {
 export const STATE_SYNC_KEYS = [
   { localStorageKey: 'aboboo-corpus-state-v1', diskKey: 'corpus_state_v1' },
   { localStorageKey: 'aboboo-speak-state-v2', diskKey: 'speak_state_v2' },
+  { localStorageKey: 'lirio-study-time-v1', diskKey: 'study_time_v1' },
   { localStorageKey: 'lirio-account-v1', diskKey: 'lirio_account_v1' },
   { localStorageKey: 'lirio-device-id-v1', diskKey: 'lirio_device_v1' },
 ];
 
 const CLOUD_SYNC_AT_KEY = 'lirio-last-cloud-sync-at';
-const STUDY_DISK_KEYS = new Set(['corpus_state_v1', 'speak_state_v2']);
+const STUDY_DISK_KEYS = new Set(['corpus_state_v1', 'speak_state_v2', 'study_time_v1']);
 let cloudSyncTimer: ReturnType<typeof setTimeout> | null = null;
 let cloudSyncInFlight = false;
 
@@ -106,6 +107,7 @@ function stripSecretsFromSpeakState(raw: unknown): unknown {
       ...cfgObj,
       textApiKey: '',
       speechApiKey: '',
+      qwenRealtimeApiKey: '',
       providers: cleanProviders,
     },
   };
@@ -151,6 +153,7 @@ function mergeLocalSpeakSecrets(incoming: unknown, existingLocalRaw: string | nu
         ...outCfg,
         textApiKey: typeof localCfg.textApiKey === 'string' ? localCfg.textApiKey : '',
         speechApiKey: typeof localCfg.speechApiKey === 'string' ? localCfg.speechApiKey : '',
+        qwenRealtimeApiKey: typeof localCfg.qwenRealtimeApiKey === 'string' ? localCfg.qwenRealtimeApiKey : '',
         providers: mergedProviders,
       },
     };
@@ -274,6 +277,7 @@ export function formatBytes(bytes: number): string {
 const SYNC_STUDY_JSON_KEYS = [
   { localStorageKey: 'aboboo-corpus-state-v1', diskKey: 'corpus_state_v1' },
   { localStorageKey: 'aboboo-speak-state-v2', diskKey: 'speak_state_v2' },
+  { localStorageKey: 'lirio-study-time-v1', diskKey: 'study_time_v1' },
 ];
 const SYNC_STUDY_PLAIN_KEYS = ['aboboo-theme', 'aboboo-last-listening', 'aboboo-dict-input-style'];
 

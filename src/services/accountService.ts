@@ -1092,6 +1092,80 @@ export async function fetchStreamAsrToken(): Promise<StreamAsrToken | null> {
   }
 }
 
+export interface SoeStreamToken {
+  provider: 'tencent_soe';
+  wsUrl: string;
+  wantsIpa: boolean;
+  evalMode: number;
+  expiresAt: number;
+}
+
+export async function fetchSoeToken(referenceText = ''): Promise<SoeStreamToken | null> {
+  const st = getAccountState();
+  if (!st.token) return null;
+  const base = (st.serverUrl || DEFAULT_STATE.serverUrl).replace(/\/+$/, '');
+  const t0 = performance.now();
+  const headers = {
+    'Content-Type': 'application/json',
+    Authorization: `Bearer ${st.token}`,
+  };
+  const bodyText = JSON.stringify({ referenceText: referenceText.slice(0, 1500) });
+
+  const parseSoeResp = (status: number, rawText: string | null | undefined, route: string): SoeStreamToken | null => {
+    const data = rawText ? (JSON.parse(rawText) as Partial<SoeStreamToken> & { error?: string }) : {};
+    if (status === 401) {
+      handleUnauthorized(401, st, data?.error);
+      recordDiagEvent({ stage: 'asr', route, durationMs: performance.now() - t0, ok: false, error: '401' });
+      return null;
+    }
+    if (status < 200 || status >= 300 || !data?.wsUrl) {
+      recordDiagEvent({ stage: 'asr', route, durationMs: performance.now() - t0, ok: false, error: data?.error || `status=${status}` });
+      return null;
+    }
+    recordDiagEvent({ stage: 'asr', route, durationMs: performance.now() - t0, ok: true });
+    return {
+      provider: 'tencent_soe',
+      wsUrl: String(data.wsUrl),
+      wantsIpa: Boolean(data.wantsIpa),
+      evalMode: Number(data.evalMode) || 4,
+      expiresAt: Number(data.expiresAt) || Date.now() + 1800_000,
+    };
+  };
+
+  if (shouldUseDirectRustTransport(base)) {
+    try {
+      const directResp = await invoke<DirectHttpResponse>('lirio_direct_request', {
+        method: 'POST',
+        url: `${base}/api/ai/soe-token`,
+        headers,
+        bodyText,
+        bodyBytes: null,
+        bodyBase64: null,
+        timeoutSecs: 10,
+      });
+      return parseSoeResp(directResp.status, directResp.bodyText, 'direct-soe-token');
+    } catch (err) {
+      if (err instanceof Error && !err.message.startsWith('直连请求失败')) {
+        recordDiagEvent({ stage: 'asr', route: 'direct-soe-token', durationMs: performance.now() - t0, ok: false, error: String(err) });
+        return null;
+      }
+    }
+  }
+
+  try {
+    const resp = await fetch(`${base}/api/ai/soe-token`, {
+      method: 'POST',
+      headers,
+      body: bodyText,
+    });
+    const rawText = await resp.text().catch(() => '');
+    return parseSoeResp(resp.status, rawText, 'webview-soe-token');
+  } catch (err) {
+    recordDiagEvent({ stage: 'asr', route: 'webview-soe-token', durationMs: performance.now() - t0, ok: false, error: String(err) });
+    return null;
+  }
+}
+
 export interface CommunityConfig {
   qqGroupNumber: string;
   qqGroupName: string;

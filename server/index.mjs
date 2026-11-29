@@ -65,6 +65,7 @@ import {
 } from './pricing.mjs';
 import {
   createStreamAsrToken,
+  createTencentSoeToken,
   forwardChatCompletion,
   forwardChatCompletionStream,
   forwardTranscribe,
@@ -1273,6 +1274,7 @@ export function createLirioServer({ dbPath } = {}) {
                 '/api/ai/tts',
                 '/api/ai/transcribe',
                 '/api/ai/asr-stream-token',
+                '/api/ai/soe-token',
               ],
             },
             headOnly,
@@ -2317,6 +2319,58 @@ export function createLirioServer({ dbPath } = {}) {
           });
         } catch (err) {
           if (err?.code === 'SONIOX_NOT_CONFIGURED' || err?.code === 'STREAM_ASR_NOT_CONFIGURED') {
+            sendJson(res, 503, { error: err.message, configured: false });
+            return;
+          }
+          throw err;
+        }
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/ai/soe-token') {
+        const authState = requireAuthenticatedUser(req, res, db, '请先登录 Lirio 账号。');
+        if (!authState) return;
+        const user = authState.user;
+
+        const rpm = Math.max(1, Number(process.env.LIRIO_BETA_SOE_RPM || 40));
+        const daily = Math.max(1, Number(process.env.LIRIO_BETA_SOE_DAILY || 300));
+        if (
+          !consumeRateLimit(res, `soe-rpm-u:${user.id}`, rpm, 60000, '发音评测授权过于频繁，请稍后再试。') ||
+          !consumeRateLimit(res, `soe-rpm-ip:${clientIp}`, Math.max(rpm, 60), 60000, '当前网络发音评测过于频繁，请稍后再试。') ||
+          !consumeRateLimit(res, `soe-day-u:${user.id}`, daily, 86400000, '今日发音评测次数已达上限，请明天再试。') ||
+          !consumeRateLimit(res, `soe-day-ip:${clientIp}`, Math.max(daily, 500), 86400000, '当前网络今日发音评测次数已达上限，请明天再试。')
+        ) {
+          return;
+        }
+
+        const monthlyMaxEnv = process.env.LIRIO_SOE_MONTHLY_MAX_SESSIONS;
+        const monthlyMax =
+          monthlyMaxEnv !== undefined && monthlyMaxEnv !== '' ? Number(monthlyMaxEnv) : 1500;
+        const quota = consumeMonthlyStreamAsrQuota(db, monthlyMax, new Date(), 'soe');
+        if (!quota.allowed) {
+          sendJson(res, 503, {
+            error: '本月发音评测额度已达上限。',
+            quotaReached: true,
+            monthKey: quota.monthKey,
+            used: quota.used,
+            limit: quota.limit,
+          });
+          return;
+        }
+
+        const body = await readJsonBody(req, 4 * 1024).catch(() => ({}));
+        try {
+          const tokenRes = createTencentSoeToken({
+            userId: user.id,
+            referenceText: typeof body?.referenceText === 'string' ? body.referenceText : '',
+          });
+          sendJson(res, 200, {
+            ok: true,
+            ...tokenRes,
+            quota: { monthKey: quota.monthKey, used: quota.used, limit: quota.limit },
+          });
+        } catch (err) {
+          if (err?.code === 'SOE_NOT_CONFIGURED') {
             sendJson(res, 503, { error: err.message, configured: false });
             return;
           }

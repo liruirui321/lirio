@@ -130,6 +130,12 @@ const ACCENT_OPTS: SelectOption[] = [
   { value: 'in', label: '印音 IN' },
 ];
 
+const QWEN_RT_VOICE_OPTS: SelectOption[] = [
+  { value: 'Cherry', label: 'Cherry · 温暖女声' },
+  { value: 'Ethan', label: 'Ethan · 清爽男声' },
+  { value: 'Chelsie', label: 'Chelsie · 灵动女声' },
+];
+
 const DEFAULT_COMMUNITY_CONFIG: CommunityConfig = {
   qqGroupNumber: '966587892',
   qqGroupName: 'Lirio 使用交流群',
@@ -856,6 +862,50 @@ export function GlobalSettingsModal({
                   <div style={{ fontSize: 11.5, color: 'var(--muted)', marginTop: -4, lineHeight: 1.5 }}>
                     开启后使用云端语音与转写；关闭后使用本机语音与转写。
                   </div>
+
+                  <div className="settings-row-between" style={{ marginTop: 4 }}>
+                    <span style={{ fontSize: 12.5, color: 'var(--muted)' }}>对话引擎</span>
+                    <div className="seg-pill">
+                      <button
+                        type="button"
+                        className={config.voiceEngine !== 'qwen_realtime' ? 'active' : ''}
+                        onClick={() => updateConfig({ voiceEngine: 'pipeline' })}
+                      >
+                        标准流式
+                      </button>
+                      <button
+                        type="button"
+                        className={config.voiceEngine === 'qwen_realtime' ? 'active' : ''}
+                        onClick={() => updateConfig({ voiceEngine: 'qwen_realtime' })}
+                      >
+                        端到端语音
+                      </button>
+                    </div>
+                  </div>
+                  {config.voiceEngine === 'qwen_realtime' && (
+                    <div className="provider-form">
+                      <div className="settings-two-col">
+                        <div className="speak-field">
+                          <label>实时语音 Key</label>
+                          <input
+                            type="password"
+                            value={config.qwenRealtimeApiKey || ''}
+                            placeholder="sk-..."
+                            onChange={(e) => updateConfig({ qwenRealtimeApiKey: e.target.value })}
+                          />
+                        </div>
+                        <div className="speak-field">
+                          <label>音色</label>
+                          <CustomSelect
+                            value={config.qwenRealtimeVoice || 'Cherry'}
+                            options={QWEN_RT_VOICE_OPTS}
+                            minWidth={128}
+                            onChange={(val) => updateConfig({ qwenRealtimeVoice: val })}
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  )}
 
                   <div className="import-modal-actions">
                     <button type="button" className="primary" onClick={onClose}>

@@ -895,7 +895,37 @@ try {
     else process.env.LIRIO_ASR_STREAM_MONTHLY_MAX_SESSIONS = prevMonthlyMax;
   }
 
-  console.log('ALL LIRIO PRO SERVER TESTS PASSED (21/21)');
+  // 22. Verify Tencent SOE signed WebSocket token endpoint & monthly hard quota cap
+  assert.equal((await req('POST', '/api/ai/soe-token', {})).status, 401);
+  const prevSoeMax = process.env.LIRIO_SOE_MONTHLY_MAX_SESSIONS;
+  try {
+    process.env.LIRIO_SOE_MONTHLY_MAX_SESSIONS = '2';
+    const soeSentence = await req('POST', '/api/ai/soe-token', { referenceText: 'I love coffee.' }, cherryToken);
+    assert.equal(soeSentence.status, 200);
+    assert.equal(soeSentence.json.ok, true);
+    assert.equal(soeSentence.json.provider, 'tencent_soe');
+    assert.equal(soeSentence.json.wantsIpa, true);
+    assert.equal(soeSentence.json.evalMode, 1);
+    assert.ok(String(soeSentence.json.wsUrl || '').startsWith('wss://soe.cloud.tencent.com/soe/api/'));
+    assert.equal(soeSentence.json.quota.used, 1);
+
+    const soeFree = await req('POST', '/api/ai/soe-token', { referenceText: '包含中文切换自由说' }, cherryToken);
+    assert.equal(soeFree.status, 200);
+    assert.equal(soeFree.json.wantsIpa, false);
+    assert.equal(soeFree.json.evalMode, 4);
+    assert.equal(soeFree.json.quota.used, 2);
+
+    const soeBlocked = await req('POST', '/api/ai/soe-token', {}, cherryToken);
+    assert.equal(soeBlocked.status, 503);
+    assert.equal(soeBlocked.json.quotaReached, true);
+    assert.equal(soeBlocked.json.used, 2);
+    assert.equal(soeBlocked.json.limit, 2);
+  } finally {
+    if (prevSoeMax === undefined) delete process.env.LIRIO_SOE_MONTHLY_MAX_SESSIONS;
+    else process.env.LIRIO_SOE_MONTHLY_MAX_SESSIONS = prevSoeMax;
+  }
+
+  console.log('ALL LIRIO PRO SERVER TESTS PASSED (22/22)');
 } finally {
   server.close();
 }

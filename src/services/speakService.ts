@@ -4,6 +4,7 @@ import { readFile } from '@tauri-apps/plugin-fs';
 import { loadCorpusState, lookupBuiltinWord, saveCorpusState, type Accent } from './corpusService';
 import {
   bytesToBase64,
+  fetchSoeToken,
   fetchStreamAsrToken,
   getAccountState,
   proxyChat,
@@ -146,6 +147,10 @@ export interface SpeakConfig {
   speechModel?: string;
   speechVoice?: string;
   speakLevel?: SpeakLevel;
+  voiceEngine?: 'pipeline' | 'qwen_realtime';
+  qwenRealtimeApiKey?: string;
+  qwenRealtimeModel?: string;
+  qwenRealtimeVoice?: string;
 }
 
 export interface UserMemoryProfile {
@@ -156,11 +161,43 @@ export interface UserMemoryProfile {
   updatedAt: number;
 }
 
+export interface TurnPhonemeIssue {
+  word: string;
+  phonetic: string;
+  note: string;
+}
+
+export interface TurnPronunciationScore {
+  total: number;
+  accuracy: number | null;
+  fluency: number | null;
+  completeness: number | null;
+  issues: TurnPhonemeIssue[];
+}
+
+export interface TurnVocabItem {
+  phrase: string;
+  zh: string;
+  example: string;
+}
+
+export interface TurnReviewData {
+  combinedScore: number | null;
+  grammarScore: number | null;
+  grammarNote: string;
+  naturalRewrite: string;
+  advancedRewrite: string;
+  vocabItems: TurnVocabItem[];
+  pronunciation?: TurnPronunciationScore | null;
+}
+
 export interface SpeakTurn {
   id: string;
   role: 'user' | 'assistant';
   text: string;
   timestamp: number;
+  hasAudio?: boolean;
+  review?: TurnReviewData;
 }
 
 export interface TakeawayItem {
@@ -235,6 +272,7 @@ export interface SpeakPersistedState {
   practicedTopics?: Record<string, PracticedTopicStat>;
   activePersonaId?: CompanionPersonaId;
   callViewMode?: CallViewMode;
+  inputMode?: 'vad' | 'ptt';
 }
 
 export interface CompanionPersona {
@@ -1148,6 +1186,8 @@ export class VadVoiceRecorder {
   private lastVoiceAt = 0;
   private finished = false;
   private muted = false;
+  private paused = false;
+  private manualMode = false;
   private noiseFloor = 0.006;
   private pcmStreamChunks: Uint8Array[] = [];
   private pcmStreamBytes = 0;
@@ -1155,6 +1195,21 @@ export class VadVoiceRecorder {
 
   setMuted(m: boolean) {
     this.muted = m;
+  }
+
+  pause() {
+    this.paused = true;
+    this.emitBufferedPcm(true);
+  }
+
+  resume() {
+    this.paused = false;
+  }
+
+  async getPreviewWav(): Promise<Uint8Array> {
+    const captured = [...this.preRoll, ...this.chunks];
+    if (!captured.length) return new Uint8Array();
+    return resampleToWav16k(captured, this.inputRate);
   }
 
   private emitBufferedPcm(force: boolean) {
@@ -1184,6 +1239,7 @@ export class VadVoiceRecorder {
 
   async start(opts: {
     silenceMs: number;
+    manualMode?: boolean;
     onLevel: (level: number) => void;
     onSpeechDetected?: () => void;
     onAudioChunk?: (pcm16kBytes: Uint8Array) => void;
@@ -1191,8 +1247,12 @@ export class VadVoiceRecorder {
   }): Promise<void> {
     this.chunks = [];
     this.preRoll = [];
-    this.heardSpeech = false;
+    this.manualMode = Boolean(opts.manualMode);
+    this.heardSpeech = this.manualMode;
     this.finished = false;
+    this.paused = false;
+    this.speechStartedAt = this.manualMode ? Date.now() : 0;
+    this.lastVoiceAt = this.manualMode ? Date.now() : 0;
     this.noiseFloor = 0.006;
     this.pcmStreamChunks = [];
     this.pcmStreamBytes = 0;
@@ -1210,12 +1270,15 @@ export class VadVoiceRecorder {
     this.inputRate = this.ctx.sampleRate;
     this.source = this.ctx.createMediaStreamSource(this.stream);
     this.processor = this.ctx.createScriptProcessor(4096, 1, 1);
+    if (this.manualMode) {
+      opts.onSpeechDetected?.();
+    }
 
     const minSpeechMs = 450;
 
     this.processor.onaudioprocess = (ev) => {
       if (this.finished) return;
-      if (this.muted) {
+      if (this.muted || this.paused) {
         opts.onLevel(0);
         return;
       }
@@ -1227,6 +1290,11 @@ export class VadVoiceRecorder {
       opts.onLevel(norm);
 
       const copy = new Float32Array(ch);
+      if (this.manualMode) {
+        this.chunks.push(copy);
+        this.appendPcmSampleChunk(copy);
+        return;
+      }
       const now = Date.now();
       const startThreshold = Math.max(0.014, this.noiseFloor * 2.6);
       const continueThreshold = Math.max(0.010, this.noiseFloor * 1.9);
@@ -1457,6 +1525,264 @@ export interface ShadowingResult {
   missingWords: string[];
   matchedCount: number;
   totalCount: number;
+  pronunciation?: TurnPronunciationScore | null;
+}
+
+let soeBackoffUntil = 0;
+
+export async function assessPronunciationWithSoe(
+  wav16k: Uint8Array,
+  referenceText = '',
+): Promise<TurnPronunciationScore | null> {
+  if (Date.now() < soeBackoffUntil) return null;
+  if (!getAccountState().token) return null;
+  if (wav16k.length <= 44 + 3200) return null;
+
+  const tok = await fetchSoeToken(referenceText);
+  if (!tok) return null;
+
+  // Strip 44-byte WAV header, cap at 58s (1,856,000 bytes @ 16kHz PCM16)
+  const rawPcm = wav16k.subarray(44, Math.min(wav16k.length, 44 + 58 * 32000));
+  if (rawPcm.length < 3200) return null;
+
+  return await new Promise<TurnPronunciationScore | null>((resolve) => {
+    let settled = false;
+    const finish = (val: TurnPronunciationScore | null) => {
+      if (settled) return;
+      settled = true;
+      resolve(val);
+    };
+
+    let ws: WebSocket;
+    try {
+      ws = new WebSocket(tok.wsUrl);
+    } catch {
+      finish(null);
+      return;
+    }
+
+    const timeout = window.setTimeout(() => {
+      try {
+        ws.close();
+      } catch {}
+      finish(null);
+    }, 18_000);
+
+    ws.onopen = async () => {
+      const FRAME_BYTES = 1280;
+      try {
+        for (let offset = 0; offset < rawPcm.length; offset += FRAME_BYTES) {
+          if (ws.readyState !== WebSocket.OPEN || settled) return;
+          const end = Math.min(offset + FRAME_BYTES, rawPcm.length);
+          ws.send(rawPcm.subarray(offset, end));
+          if (end < rawPcm.length) {
+            await new Promise((r) => window.setTimeout(r, 12));
+          }
+        }
+        if (ws.readyState === WebSocket.OPEN && !settled) {
+          ws.send(JSON.stringify({ type: 'end' }));
+        }
+      } catch {
+        window.clearTimeout(timeout);
+        try {
+          ws.close();
+        } catch {}
+        finish(null);
+      }
+    };
+
+    ws.onmessage = (ev) => {
+      let msg: {
+        code?: number;
+        final?: number;
+        result?: Record<string, unknown> | string;
+      };
+      try {
+        msg = JSON.parse(String(ev.data || '{}'));
+      } catch {
+        return;
+      }
+      if (typeof msg.code === 'number' && msg.code !== 0) {
+        if (msg.code === 4002 || msg.code === 4003 || msg.code === 4004 || msg.code === 4005) {
+          soeBackoffUntil = Date.now() + 10 * 60_000;
+        }
+        window.clearTimeout(timeout);
+        try {
+          ws.close();
+        } catch {}
+        finish(null);
+        return;
+      }
+      if (msg.final === 1 || (msg.result && typeof msg.result === 'object')) {
+        const resObj =
+          typeof msg.result === 'object' && msg.result !== null ? msg.result : null;
+        if (!resObj) {
+          if (msg.final === 1) {
+            window.clearTimeout(timeout);
+            try {
+              ws.close();
+            } catch {}
+            finish(null);
+          }
+          return;
+        }
+        const readNum = (k: string): number | null => {
+          const v = Number(resObj[k]);
+          return Number.isFinite(v) && v >= 0 ? v : null;
+        };
+        const accuracyRaw = readNum('PronAccuracy');
+        const suggestedRaw = readNum('SuggestedScore');
+        const totalRaw = suggestedRaw ?? accuracyRaw;
+        if (totalRaw === null) {
+          window.clearTimeout(timeout);
+          try {
+            ws.close();
+          } catch {}
+          finish(null);
+          return;
+        }
+        const fluencyRaw = readNum('PronFluency');
+        const completionRaw = readNum('PronCompletion');
+        const issues: TurnPhonemeIssue[] = [];
+        if (tok.wantsIpa && Array.isArray(resObj.Words)) {
+          for (const w of resObj.Words as Array<Record<string, unknown>>) {
+            if (Number(w?.MatchTag) === 5) continue;
+            const wordText = String(w?.Word || '').trim();
+            const phones = Array.isArray(w?.PhoneInfos)
+              ? (w.PhoneInfos as Array<Record<string, unknown>>)
+              : [];
+            for (const ph of phones) {
+              const pAcc = Number(ph?.PronAccuracy);
+              const refPh = String(ph?.ReferencePhone || '').trim();
+              const phoneStr = String(ph?.Phone || '').trim();
+              if (Number.isFinite(pAcc) && pAcc < 60 && !refPh && phoneStr) {
+                issues.push({
+                  word: wordText,
+                  phonetic: `/${phoneStr}/`,
+                  note: '发音偏误',
+                });
+                break;
+              }
+            }
+            if (issues.length >= 6) break;
+          }
+        }
+        window.clearTimeout(timeout);
+        try {
+          ws.close();
+        } catch {}
+        finish({
+          total: Math.round(Math.min(100, totalRaw)),
+          accuracy: accuracyRaw !== null ? Math.round(Math.min(100, accuracyRaw)) : null,
+          fluency: fluencyRaw !== null ? Math.round(Math.min(100, fluencyRaw * 100)) : null,
+          completeness:
+            completionRaw !== null ? Math.round(Math.min(100, completionRaw * 100)) : null,
+          issues,
+        });
+      }
+    };
+
+    ws.onerror = () => {
+      window.clearTimeout(timeout);
+      finish(null);
+    };
+    ws.onclose = () => {
+      window.clearTimeout(timeout);
+      finish(null);
+    };
+  });
+}
+
+export class QwenRealtimeAudioPlayer {
+  private ctx: AudioContext | null = null;
+  private gain: GainNode | null = null;
+  private nextStart = 0;
+  private activeSources = new Set<AudioBufferSourceNode>();
+  public onDrain?: () => void;
+
+  private ensureCtx(): { ctx: AudioContext; gain: GainNode } | null {
+    if (typeof window === 'undefined') return null;
+    try {
+      if (!this.ctx || this.ctx.state === 'closed') {
+        const ctx = new AudioContext({ sampleRate: 24000 });
+        const gain = ctx.createGain();
+        gain.gain.value = 1.4;
+        gain.connect(ctx.destination);
+        this.ctx = ctx;
+        this.gain = gain;
+        this.nextStart = ctx.currentTime;
+      }
+      if (this.ctx.state === 'suspended') {
+        void this.ctx.resume().catch(() => {});
+      }
+      return { ctx: this.ctx, gain: this.gain! };
+    } catch {
+      return null;
+    }
+  }
+
+  enqueuePcm24kBase64(b64: string) {
+    const out = this.ensureCtx();
+    if (!out || !b64) return;
+    let bytes: Uint8Array;
+    try {
+      const bin = atob(b64);
+      bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    } catch {
+      return;
+    }
+    const sampleCount = Math.floor(bytes.length / 2);
+    if (sampleCount <= 0) return;
+    const buf = out.ctx.createBuffer(1, sampleCount, 24000);
+    const ch = buf.getChannelData(0);
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    for (let i = 0; i < sampleCount; i++) {
+      ch[i] = view.getInt16(i * 2, true) / 32768;
+    }
+    const src = out.ctx.createBufferSource();
+    src.buffer = buf;
+    src.connect(out.gain);
+    const startAt = Math.max(out.ctx.currentTime + 0.015, this.nextStart);
+    this.nextStart = startAt + buf.duration;
+    this.activeSources.add(src);
+    src.onended = () => {
+      this.activeSources.delete(src);
+      if (this.activeSources.size === 0) {
+        this.onDrain?.();
+      }
+    };
+    src.start(startAt);
+  }
+
+  get isPlaying(): boolean {
+    return this.activeSources.size > 0;
+  }
+
+  stop() {
+    for (const src of this.activeSources) {
+      try {
+        src.onended = null;
+        src.stop();
+        src.disconnect();
+      } catch {}
+    }
+    this.activeSources.clear();
+    if (this.ctx) {
+      this.nextStart = this.ctx.currentTime;
+    }
+  }
+
+  async close() {
+    this.stop();
+    if (this.ctx) {
+      try {
+        await this.ctx.close();
+      } catch {}
+      this.ctx = null;
+      this.gain = null;
+    }
+  }
 }
 
 export function scoreShadowing(target: string, spoken: string): ShadowingResult {
@@ -1658,7 +1984,26 @@ function formatMemoryForPrompt(memory: UserMemoryProfile): string {
   if (memory.aboutMe.length) lines.push(`- User background & goals: ${memory.aboutMe.join('; ')}`);
   if (memory.habits.length) lines.push(`- Speaking habits & friction points: ${memory.habits.join('; ')}`);
   if (memory.recurringTopics.length) lines.push(`- Recent topics: ${memory.recurringTopics.join('; ')}`);
-  if (memory.targetPhrases.length) lines.push(`- Phrases they are practicing: ${memory.targetPhrases.slice(0, 12).join(', ')}`);
+
+  const phraseSet: string[] = [...(memory.targetPhrases || [])];
+  try {
+    const cs = loadCorpusState();
+    const book = cs.customBooks?.['custom_speak_takeaways'];
+    if (book?.words?.length) {
+      for (const w of book.words.slice(0, 12)) {
+        const clean = String(w.w || '').trim();
+        if (clean && !phraseSet.some((x) => x.toLowerCase() === clean.toLowerCase())) {
+          phraseSet.push(clean);
+        }
+      }
+    }
+  } catch {}
+  if (phraseSet.length) {
+    lines.push(
+      `- Saved target phrases to weave naturally into your own replies over the next several turns so the user hears them repeatedly in context (never quiz): ${phraseSet.slice(0, 8).join(', ')}`,
+    );
+  }
+
   const wordMistakes = getTopWordMistakesForSpeak(8);
   if (wordMistakes.length) {
     lines.push(
@@ -1732,6 +2077,18 @@ function buildCompanionSystemPrompt(
   ]
     .filter(Boolean)
     .join('\n');
+}
+
+export function buildCompanionPromptForRealtime(
+  topicId: string,
+  memory: UserMemoryProfile,
+  persona?: CompanionPersona,
+  speakLevel: SpeakLevel = 'L2',
+  customGuide?: string,
+): string {
+  const topic = SPEAK_TOPICS.find((t) => t.id === topicId) || SPEAK_TOPICS[0];
+  const guide = customGuide?.trim() ? customGuide : topic.guide;
+  return buildCompanionSystemPrompt(guide, memory, persona, speakLevel);
 }
 
 export interface ExaminerReplyOptions {
@@ -1866,6 +2223,68 @@ export async function testProviderConnection(config: SpeakConfig): Promise<strin
     ],
     0.1,
   );
+}
+
+export async function analyzeSingleTurn(
+  config: SpeakConfig,
+  userText: string,
+  prevAssistantPrompt = '',
+  speakLevel: SpeakLevel = config.speakLevel || 'L2',
+): Promise<Omit<TurnReviewData, 'pronunciation' | 'combinedScore'> | null> {
+  const clean = userText.trim();
+  if (!clean) return null;
+  const levelProfile = getSpeakLevelProfile(speakLevel);
+  const system = [
+    'You are an English speaking coach evaluating a single spoken learner turn.',
+    `Target spoken level: ${levelProfile.id} (${levelProfile.shortTitle}, ${levelProfile.cefr}) -> ${levelProfile.reviewTarget}.`,
+    'If the learner mixed Chinese or made grammar/phrasing slips, preserve their exact intended meaning.',
+    'Return ONLY valid JSON matching this schema (no markdown fences):',
+    '{"grammarScore":85,"grammarNote":"一句简洁中文点评(<=30字)","naturalRewrite":"贴合原意的自然地道口语改写","advancedRewrite":"更丰富从容的进阶母语者表达","vocabItems":[{"phrase":"值得收录的词组/搭配","zh":"简明中文","example":"包含该搭配的自然英文例句"}]}',
+  ].join('\n');
+  const userPrompt = prevAssistantPrompt
+    ? `Partner asked: ${prevAssistantPrompt}\nLearner said: ${clean}`
+    : `Learner said: ${clean}`;
+
+  try {
+    const raw = await callActiveLlm(
+      config,
+      [
+        { role: 'system', content: system },
+        { role: 'user', content: userPrompt },
+      ],
+      0.25,
+      '单轮复盘',
+    );
+    const match = raw.match(/\{[\s\S]*\}/);
+    const parsed = JSON.parse(match ? match[0] : raw) as {
+      grammarScore?: unknown;
+      grammarNote?: unknown;
+      naturalRewrite?: unknown;
+      advancedRewrite?: unknown;
+      vocabItems?: unknown;
+    };
+    const scoreNum = Number(parsed?.grammarScore);
+    const vocabItems: TurnVocabItem[] = Array.isArray(parsed?.vocabItems)
+      ? parsed.vocabItems
+          .filter((x: unknown): x is Record<string, unknown> => Boolean(x && typeof x === 'object'))
+          .slice(0, 3)
+          .map((x) => ({
+            phrase: String(x.phrase || '').trim(),
+            zh: String(x.zh || '').trim(),
+            example: String(x.example || '').trim(),
+          }))
+          .filter((x) => x.phrase.length > 0)
+      : [];
+    return {
+      grammarScore: Number.isFinite(scoreNum) ? Math.min(100, Math.max(0, Math.round(scoreNum))) : null,
+      grammarNote: String(parsed?.grammarNote || '').trim(),
+      naturalRewrite: String(parsed?.naturalRewrite || '').trim(),
+      advancedRewrite: String(parsed?.advancedRewrite || '').trim(),
+      vocabItems,
+    };
+  } catch {
+    return null;
+  }
 }
 
 export async function generateCompanionReply(
