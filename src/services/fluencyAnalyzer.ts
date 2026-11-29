@@ -1108,3 +1108,62 @@ export function clusterFluencyBottlenecks(sessions: SpeakSessionRecord[]): Fluen
     trendPoints: trendPoints.reverse().slice(-10),
   };
 }
+
+const CAUSE_TACTICS: Record<PauseRootCause, string> = {
+  lexical:
+    'Lexical retrieval bottleneck: Naturally weave crisp everyday collocations and phrases related to what they are trying to express into your own reply, and follow up on the same topic angle so they can comfortably reuse the wording without feeling tested.',
+  structure:
+    'Planning & framing bottleneck: Ask focused single-angle questions with gentle built-in scaffolding (for instance offering two natural angles or inviting "what is one quick example?") so they can start speaking immediately in a 1-point + 1-example rhythm.',
+  syntax:
+    'Syntax & self-repair bottleneck: Keep your own sentences clean and rhythmic (8–14 words per clause), gently recast any tangled or self-repaired structure in passing without correcting, subtly nudging shorter complete clauses.',
+  filler:
+    'Filler-word habit: Model calm phrasing and occasionally invite crisp gut-reaction answers ("give me your instant take in one line") to encourage clean short pauses instead of um/uh padding.',
+  topic_pressure:
+    'High-pressure topic load: Break complex topics down into concrete personal experiences first before asking an abstract "why", letting their speaking confidence stabilize.',
+};
+
+export function buildAdaptiveFluencyCoachingPrompt(
+  sessions: SpeakSessionRecord[],
+  latestUserTurn?: SpeakTurn | null,
+): string {
+  const report = clusterFluencyBottlenecks(sessions);
+  const curFl = latestUserTurn?.fluency;
+  if (report.analyzedTurns === 0 && !curFl) return '';
+
+  const lines: string[] = [];
+  if (report.analyzedTurns > 0) {
+    const topCauses = report.clusters
+      .slice(0, 2)
+      .map((c) => `${c.cause} (${c.sharePct}%, avg ${(c.avgPauseMs / 1000).toFixed(1)}s)`);
+    const topTopics = report.hotspots.slice(0, 2).map((h) => `"${h.topicTitle}" (${h.stallPerMin} stalls/min)`);
+    lines.push(
+      `- Observed profile across ${report.analyzedTurns} spoken turns: ~${report.avgWpm || '—'} WPM, average fluent run ${report.avgMlr} words before pausing, ${report.stallsPerMin} stalls/min.`,
+    );
+    if (topCauses.length) {
+      lines.push(`- Primary pause bottlenecks: ${topCauses.join('; ')}.`);
+    }
+    if (topTopics.length) {
+      lines.push(`- High-friction topics: ${topTopics.join('; ')} — revisit related angles organically during casual chat until their flow loosens up.`);
+    }
+    for (const c of report.clusters.slice(0, 2)) {
+      lines.push(`- Tactic (${c.cause}): ${CAUSE_TACTICS[c.cause]}`);
+    }
+  }
+
+  if (curFl && (curFl.blockCount >= 1 || curFl.longestPauseMs >= 1300 || curFl.hesitationCount >= 2)) {
+    const segCauses = curFl.segments
+      .filter((s) => (s.kind === 'block' || s.kind === 'hesitation' || s.kind === 'filler') && s.cause)
+      .map((s) => s.cause!);
+    const domCause: PauseRootCause = segCauses[0] || 'lexical';
+    const maxSec = (curFl.longestPauseMs / 1000).toFixed(1);
+    lines.push(
+      `- Live signal on the turn they just spoke: noticeable pause (up to ${maxSec}s, MLR ${curFl.meanLengthOfRun} words, likely ${domCause}). Validate warmly, subtly supply natural idiomatic phrasing for what they reached for, and ask an easy follow-up so momentum recovers smoothly.`,
+    );
+  }
+
+  if (!lines.length) return '';
+  return [
+    '\nSilent Adaptive Fluency Coaching Plan (INTERNAL ONLY — NEVER announce these metrics, NEVER say you detected a pause, and NEVER sound like a teacher; weave these adjustments invisibly into warm friend-like conversation):',
+    ...lines,
+  ].join('\n');
+}

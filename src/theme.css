@@ -6115,3 +6115,37 @@ textarea:focus { outline: none; }
     margin-left: 0;
   }
 }
+
+.fluency-sync-banner {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 9px 13px;
+  border-radius: 12px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+  flex-wrap: wrap;
+}
+.fluency-sync-banner.active {
+  background: var(--accent-soft);
+  color: var(--accent-bright);
+}
+.fluency-sync-banner.memory-wide {
+  grid-column: 1 / -1;
+}
+.fluency-sync-copy {
+  flex: 1;
+  min-width: 180px;
+}
+.fluency-sync-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--subtle);
+  flex-shrink: 0;
+}
+.fluency-sync-banner.active .fluency-sync-dot {
+  background: var(--accent);
+}

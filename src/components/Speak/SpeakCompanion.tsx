@@ -8,6 +8,7 @@ import { loadTurnAudioBytes, loadTurnAudioUrl, saveTurnAudio } from '../../servi
 import {
   analyzeTurnFluency,
   backfillSessionFluencyFromAudio,
+  clusterFluencyBottlenecks,
   type TurnFluencyTelemetry,
 } from '../../services/fluencyAnalyzer';
 import { FluencyRhythmStrip } from './FluencyRhythmStrip';
@@ -1395,6 +1396,7 @@ export function SpeakCompanion({
           externalContextRef.current
             ? `The user just finished listening to "${externalContextRef.current.title}". Transcript excerpt:\n${externalContextRef.current.excerpt}`
             : undefined,
+          configRef.current.autoFluencyCoaching !== false,
         );
         invoke<boolean>('qwen_rt_connect', {
           apiKey: configRef.current.qwenRealtimeApiKey.trim(),
@@ -3425,6 +3427,38 @@ export function SpeakCompanion({
                     )}
                   </div>
                 ))}
+
+                {(() => {
+                  const fluencyReport = clusterFluencyBottlenecks(persisted.sessions);
+                  const autoCoaching = config.autoFluencyCoaching !== false;
+                  if (fluencyReport.analyzedTurns === 0) return null;
+                  const topFocus = fluencyReport.clusters.slice(0, 2).map((c) => c.label).join(' · ');
+                  return (
+                    <div className={`fluency-sync-banner memory-wide${autoCoaching ? ' active' : ''}`}>
+                      <span className="fluency-sync-dot" aria-hidden="true" />
+                      <span className="fluency-sync-copy">
+                        {autoCoaching
+                          ? `当前语音助手自动带练重点：${topFocus || '整体流利度维持'}（基于近 ${fluencyReport.analyzedTurns} 轮语流诊断）`
+                          : '语音助手自适应带练已暂停'}
+                      </span>
+                      <button
+                        type="button"
+                        className={`study-filter-pill${autoCoaching ? ' active' : ''}`}
+                        onClick={() =>
+                          updatePersisted((prev) => ({
+                            ...prev,
+                            config: {
+                              ...prev.config,
+                              autoFluencyCoaching: !autoCoaching,
+                            },
+                          }))
+                        }
+                      >
+                        {autoCoaching ? '自动带练：开' : '自动带练：关'}
+                      </button>
+                    </div>
+                  );
+                })()}
 
                 {(() => {
                   const wordMistakes = getTopWordMistakesForSpeak(8);

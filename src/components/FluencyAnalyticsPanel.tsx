@@ -127,6 +127,18 @@ export function FluencyAnalyticsPanel({
     onJumpModule?.(rec.targetModule);
   };
 
+  const autoEnabled = persisted.config.autoFluencyCoaching !== false;
+  const toggleAutoCoaching = () => {
+    const latest = loadSpeakState();
+    saveSpeakState({
+      ...latest,
+      config: {
+        ...latest.config,
+        autoFluencyCoaching: !autoEnabled,
+      },
+    });
+  };
+
   if (report.analyzedTurns === 0) {
     return (
       <section className="study-stats-section fluency-empty-box">
@@ -304,10 +316,24 @@ export function FluencyAnalyticsPanel({
       )}
 
       {report.recommendations.length > 0 && (
-        <section className="study-stats-section" aria-label="针对性训练建议">
+        <section className="study-stats-section" aria-label="语音助手自适应训练方案">
           <div className="study-section-head">
-            <h2>推荐针对性训练方案</h2>
-            <span className="study-section-meta">基于你的真实停顿数据动态生成</span>
+            <h2>语音助手自适应训练方案</h2>
+            <button
+              type="button"
+              className={`study-filter-pill${autoEnabled ? ' active' : ''}`}
+              onClick={toggleAutoCoaching}
+            >
+              {autoEnabled ? '自动融入聊天：已开启' : '自动融入聊天：已暂停'}
+            </button>
+          </div>
+          <div className={`fluency-sync-banner${autoEnabled ? ' active' : ''}`}>
+            <span className="fluency-sync-dot" aria-hidden="true" />
+            <span>
+              {autoEnabled
+                ? '已自动沉淀给语音助手 · 平时直接开聊就会按上述弱点悄悄带练（下方也可随时手动专项加练）'
+                : '已暂停自动带练 · 开启后语音助手会自动按上述停顿弱点在闲聊中针对性引导'}
+            </span>
           </div>
           <div className="fluency-drill-grid">
             {report.recommendations.map((rec) => (

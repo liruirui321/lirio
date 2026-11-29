@@ -2,7 +2,10 @@ import { invoke } from '@tauri-apps/api/core';
 import { open } from '@tauri-apps/plugin-dialog';
 import { readFile } from '@tauri-apps/plugin-fs';
 import { loadCorpusState, lookupBuiltinWord, saveCorpusState, type Accent } from './corpusService';
-import { type TurnFluencyTelemetry } from './fluencyAnalyzer';
+import {
+  buildAdaptiveFluencyCoachingPrompt,
+  type TurnFluencyTelemetry,
+} from './fluencyAnalyzer';
 import {
   bytesToBase64,
   fetchSoeToken,
@@ -152,6 +155,7 @@ export interface SpeakConfig {
   qwenRealtimeApiKey?: string;
   qwenRealtimeModel?: string;
   qwenRealtimeVoice?: string;
+  autoFluencyCoaching?: boolean;
 }
 
 export interface UserMemoryProfile {
@@ -2095,6 +2099,7 @@ function buildCompanionSystemPrompt(
   memory: UserMemoryProfile,
   persona?: CompanionPersona,
   speakLevel: SpeakLevel = 'L2',
+  fluencyCoachingBlock = '',
 ): string {
   const identity = persona
     ? `Your name is ${persona.name}. ${persona.stylePrompt}`
@@ -2104,6 +2109,7 @@ function buildCompanionSystemPrompt(
     `Context: ${topicGuide}`,
     buildSpeakLevelPromptBlock(speakLevel, 'companion'),
     formatMemoryForPrompt(memory),
+    fluencyCoachingBlock,
     'Rules:',
     '1. Speak like a real friend on a voice call—NOT a teacher, textbook, or customer support bot.',
     '2. Start or respond with natural spoken reactions when fitting ("Oh nice,", "Right,", "Honestly,", "Wait—") and keep every spoken turn tight (1 to 2 crisp, natural sentences plus a light follow-up).',
@@ -2121,10 +2127,17 @@ export function buildCompanionPromptForRealtime(
   persona?: CompanionPersona,
   speakLevel: SpeakLevel = 'L2',
   customGuide?: string,
+  autoFluencyCoaching = true,
 ): string {
   const topic = SPEAK_TOPICS.find((t) => t.id === topicId) || SPEAK_TOPICS[0];
   const guide = customGuide?.trim() ? customGuide : topic.guide;
-  return buildCompanionSystemPrompt(guide, memory, persona, speakLevel);
+  let fluencyBlock = '';
+  if (autoFluencyCoaching) {
+    try {
+      fluencyBlock = buildAdaptiveFluencyCoachingPrompt(loadSpeakState().sessions);
+    } catch {}
+  }
+  return buildCompanionSystemPrompt(guide, memory, persona, speakLevel, fluencyBlock);
 }
 
 export interface ExaminerReplyOptions {
@@ -2324,6 +2337,20 @@ export async function analyzeSingleTurn(
   }
 }
 
+function getCompanionFluencyBlock(
+  config: SpeakConfig,
+  turns: SpeakTurn[],
+): string {
+  if (config.autoFluencyCoaching === false) return '';
+  const latestUserTurn = [...turns].reverse().find((t) => t.role === 'user') || null;
+  try {
+    const sessions = loadSpeakState().sessions;
+    return buildAdaptiveFluencyCoachingPrompt(sessions, latestUserTurn);
+  } catch {
+    return buildAdaptiveFluencyCoachingPrompt([], latestUserTurn);
+  }
+}
+
 export async function generateCompanionReply(
   config: SpeakConfig,
   topicId: string,
@@ -2334,7 +2361,8 @@ export async function generateCompanionReply(
 ): Promise<string> {
   const topic = SPEAK_TOPICS.find((t) => t.id === topicId) || SPEAK_TOPICS[0];
   const guide = customTopicGuide?.trim() ? customTopicGuide : topic.guide;
-  const system = buildCompanionSystemPrompt(guide, memory, persona, config.speakLevel || 'L2');
+  const fluencyBlock = getCompanionFluencyBlock(config, turns);
+  const system = buildCompanionSystemPrompt(guide, memory, persona, config.speakLevel || 'L2', fluencyBlock);
   const messages = [
     { role: 'system', content: system },
     ...turns.slice(-16).map((t) => ({ role: t.role, content: t.text })),
@@ -2353,7 +2381,8 @@ export async function generateCompanionReplyStream(
 ): Promise<string> {
   const topic = SPEAK_TOPICS.find((t) => t.id === topicId) || SPEAK_TOPICS[0];
   const guide = customTopicGuide?.trim() ? customTopicGuide : topic.guide;
-  const system = buildCompanionSystemPrompt(guide, memory, persona, config.speakLevel || 'L2');
+  const fluencyBlock = getCompanionFluencyBlock(config, turns);
+  const system = buildCompanionSystemPrompt(guide, memory, persona, config.speakLevel || 'L2', fluencyBlock);
   const messages = [
     { role: 'system', content: system },
     ...turns.slice(-16).map((t) => ({ role: t.role, content: t.text })),
