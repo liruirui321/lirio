@@ -114,6 +114,8 @@ export function SpeakCompanion({
   onCallActiveChange,
   onOpenStudyStats,
   openFluencyNonce = 0,
+  onConsumeFluencyNonce,
+  resetHomeNonce = 0,
 }: {
   externalContext?: SpeakExternalContext | null;
   onClearExternalContext?: () => void;
@@ -121,6 +123,8 @@ export function SpeakCompanion({
   onCallActiveChange?: (active: boolean) => void;
   onOpenStudyStats?: () => void;
   openFluencyNonce?: number;
+  onConsumeFluencyNonce?: () => void;
+  resetHomeNonce?: number;
 }) {
   const [persisted, setPersisted] = useState<SpeakPersistedState>(() => loadSpeakState());
   const config = persisted.config;
@@ -322,8 +326,17 @@ export function SpeakCompanion({
     if (openFluencyNonce > 0 && !callActiveRef.current) {
       setFluencyScopeInit('all');
       setSubView('fluency');
+      onConsumeFluencyNonce?.();
     }
-  }, [openFluencyNonce]);
+  }, [openFluencyNonce, onConsumeFluencyNonce]);
+  useEffect(() => {
+    if (resetHomeNonce > 0 && !callActiveRef.current) {
+      setSubView('call');
+      activeSessionIdRef.current = null;
+      turnsRef.current = [];
+      setTurns([]);
+    }
+  }, [resetHomeNonce]);
 
   useEffect(() => {
     warmupLocalTts();
@@ -2380,6 +2393,11 @@ export function SpeakCompanion({
             className={speakMode === 'companion' ? 'active' : ''}
             disabled={callActive}
             onClick={() => {
+              if (!callActiveRef.current && speakMode !== 'companion') {
+                activeSessionIdRef.current = null;
+                turnsRef.current = [];
+                setTurns([]);
+              }
               setSpeakMode('companion');
               setSubView('call');
             }}
@@ -2391,6 +2409,11 @@ export function SpeakCompanion({
             className={speakMode === 'examiner' ? 'active' : ''}
             disabled={callActive}
             onClick={() => {
+              if (!callActiveRef.current && speakMode !== 'examiner') {
+                activeSessionIdRef.current = null;
+                turnsRef.current = [];
+                setTurns([]);
+              }
               setSpeakMode('examiner');
               setSubView('call');
             }}

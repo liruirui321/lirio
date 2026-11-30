@@ -696,7 +696,11 @@ export function Dictation({
               className={`icon-btn${showComplete ? ' active' : ''}`}
               title={showComplete ? '返回单句' : '查看本篇精听总结与下一步'}
               aria-label={showComplete ? '返回单句' : '本篇复盘'}
-              onClick={() => setShowComplete((c) => !c)}
+              onClick={() => {
+                setShowDrawer(false);
+                setShowSettings(false);
+                setShowComplete((c) => !c);
+              }}
             >
               {showComplete ? <IconPrev size={15} /> : <IconChart size={15} />}
             </button>

@@ -118,12 +118,14 @@ export interface CorpusLaunchRequest {
 
 interface CorpusDictationProps {
   launchRequest?: CorpusLaunchRequest | null;
+  resetHomeNonce?: number;
   onConsumeLaunch?: () => void;
   onMistakesChanged?: () => void;
 }
 
 export function CorpusDictation({
   launchRequest,
+  resetHomeNonce = 0,
   onConsumeLaunch,
   onMistakesChanged,
 }: CorpusDictationProps = {}) {
@@ -210,6 +212,13 @@ export function CorpusDictation({
     window.addEventListener('lirio-corpus-updated', onUpdated);
     return () => window.removeEventListener('lirio-corpus-updated', onUpdated);
   }, []);
+
+  useEffect(() => {
+    if (resetHomeNonce > 0) {
+      setShowSettings(false);
+      setSubView('practice');
+    }
+  }, [resetHomeNonce]);
 
   const mistakeCount = Object.keys(persisted.mistakes || {}).length;
   const historyCount = persisted.history?.length || 0;
@@ -956,21 +965,21 @@ export function CorpusDictation({
           <button
             type="button"
             className={subView === 'practice' ? 'active' : ''}
-            onClick={() => { stopAudio(); setWalkmanPlaying(false); setSubView('practice'); }}
+            onClick={() => { stopAudio(); setWalkmanPlaying(false); setShowSettings(false); setSubView('practice'); }}
           >
             听写
           </button>
           <button
             type="button"
             className={subView === 'walkman' ? 'active' : ''}
-            onClick={() => { stopAudio(); setSubView('walkman'); }}
+            onClick={() => { stopAudio(); setShowSettings(false); setSubView('walkman'); }}
           >
             随身听
           </button>
           <button
             type="button"
             className={subView === 'mistakes' ? 'active' : ''}
-            onClick={() => { stopAudio(); setWalkmanPlaying(false); setSubView('mistakes'); }}
+            onClick={() => { stopAudio(); setWalkmanPlaying(false); setShowSettings(false); setSubView('mistakes'); }}
           >
             错词 ({allMistakesList.length})
           </button>

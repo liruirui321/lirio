@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import { readTextFile, writeFile } from '@tauri-apps/plugin-fs';
 import { open as openExternalUrl } from '@tauri-apps/plugin-shell';
@@ -207,7 +207,7 @@ export function GlobalSettingsModal({
   const [fbList, setFbList] = useState<FeedbackItem[]>([]);
   const fbFileInputRef = useRef<HTMLInputElement | null>(null);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (isOpen) {
       setTab(initialTab);
       setQrPreviewOpen(false);

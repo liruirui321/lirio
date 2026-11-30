@@ -87,6 +87,7 @@ import {
   IconCheck,
   IconClose,
   IconCorpus,
+  IconEdit,
   IconExport,
   IconHeadphones,
   IconLibrary,
@@ -158,6 +159,8 @@ export default function App() {
   const [micError, setMicError] = useState('');
   const [speakCallActive, setSpeakCallActive] = useState(false);
   const [speakFluencyNonce, setSpeakFluencyNonce] = useState(0);
+  const [speakResetNonce, setSpeakResetNonce] = useState(0);
+  const [wordsResetNonce, setWordsResetNonce] = useState(0);
   const [studyTick, setStudyTick] = useState(0);
   const lastUserActivityRef = useRef<number>(Date.now());
   const prevHubRef = useRef<Exclude<HubSection, 'stats'>>('home');
@@ -1036,7 +1039,26 @@ export default function App() {
                   title={`${label} (${shortcut})`}
                   onClick={() => {
                     stopListeningAudio();
-                    setHub(key);
+                    if (key === 'speak') {
+                      setSpeakFluencyNonce(0);
+                      if (hub === 'speak' && !speakCallActive) {
+                        setSpeakResetNonce((n) => n + 1);
+                      }
+                      setHub('speak');
+                      return;
+                    }
+                    if (key === 'words') {
+                      if (hub === 'words') {
+                        setWordsResetNonce((n) => n + 1);
+                      }
+                      setHub('words');
+                      return;
+                    }
+                    if (hub === 'listening') {
+                      setListeningMode(project && listeningMode !== 'dictation' ? 'dictation' : 'library');
+                    } else {
+                      setHub('listening');
+                    }
                   }}
                 >
                   {label}
@@ -1078,13 +1100,25 @@ export default function App() {
               <>
                 <span className="toolbar-divider" />
                 <button
-                  className={`icon-btn${listeningMode === 'dictation' || listeningMode === 'audio' ? ' active' : ''}`}
-                  title={listeningMode === 'dictation' ? '切换音频跟读' : '切换逐句听写'}
-                  aria-label="听写与音频切换"
+                  className={`icon-btn${listeningMode === 'dictation' ? ' active' : ''}`}
+                  title="逐句听写"
+                  aria-label="逐句听写"
                   disabled={asrBusy || isRec}
                   onClick={() => {
                     stopListeningAudio();
-                    setListeningMode(listeningMode === 'dictation' ? 'audio' : 'dictation');
+                    setListeningMode('dictation');
+                  }}
+                >
+                  <IconEdit size={16} />
+                </button>
+                <button
+                  className={`icon-btn${listeningMode === 'audio' ? ' active' : ''}`}
+                  title="音频跟读"
+                  aria-label="音频跟读"
+                  disabled={asrBusy || isRec}
+                  onClick={() => {
+                    stopListeningAudio();
+                    setListeningMode('audio');
                   }}
                 >
                   <IconWave size={17} />
@@ -1123,7 +1157,7 @@ export default function App() {
 
         <button
           type="button"
-          className={`icon-btn${(settingsOpen && settingsTab === 'ai') || accountState.user ? ' active' : ''}`}
+          className={`icon-btn topbar-account-btn${settingsOpen && settingsTab === 'ai' ? ' active' : ''}`}
           title={accountState.user ? `${accountState.user.name} · 账号与云同步` : '账号、云同步与设置'}
           aria-label="账号与设置"
           onClick={() => {
@@ -1132,6 +1166,7 @@ export default function App() {
           }}
         >
           <IconUser size={17} />
+          {accountState.user && <span className="topbar-acct-dot" aria-hidden="true" />}
         </button>
 
         <button
@@ -1210,7 +1245,7 @@ export default function App() {
               </div>
             </button>
 
-            <button type="button" className="home-card" onClick={() => setHub('speak')}>
+            <button type="button" className="home-card" onClick={() => { setSpeakFluencyNonce(0); setHub('speak'); }}>
               <span className="home-card-icon">
                 <IconChat size={26} />
               </span>
@@ -1300,6 +1335,7 @@ export default function App() {
       {hub === 'words' && (
         <CorpusDictation
           launchRequest={wordsLaunch}
+          resetHomeNonce={wordsResetNonce}
           onConsumeLaunch={handleConsumeWordsLaunch}
           onMistakesChanged={handleMistakesChanged}
         />
@@ -1317,6 +1353,8 @@ export default function App() {
           onCallActiveChange={setSpeakCallActive}
           onOpenStudyStats={toggleStatsSubpage}
           openFluencyNonce={speakFluencyNonce}
+          onConsumeFluencyNonce={() => setSpeakFluencyNonce(0)}
+          resetHomeNonce={speakResetNonce}
         />
       )}
 
