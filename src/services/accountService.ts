@@ -7,6 +7,9 @@ import { saveStateBackup } from './stateSync';
 
 export type AiMode = 'byok' | 'pro_balance';
 
+export const MANAGED_CLOUD_AI_ENABLED =
+  String(import.meta.env.VITE_LIRIO_MANAGED_CLOUD_AI || '').toLowerCase() === 'true';
+
 export interface AccountUser {
   id: string;
   email: string;
@@ -253,25 +256,27 @@ export function getAccountState(): AccountState {
         ...DEFAULT_STATE,
         ...(parsed || {}),
         serverUrl: DEFAULT_STATE.serverUrl,
-        aiMode: parsed?.aiMode === 'pro_balance' ? 'pro_balance' : 'byok',
-        proCloudSpeech:
-          typeof parsed?.proCloudSpeech === 'boolean'
+        aiMode:
+          MANAGED_CLOUD_AI_ENABLED && parsed?.aiMode === 'pro_balance' ? 'pro_balance' : 'byok',
+        proCloudSpeech: MANAGED_CLOUD_AI_ENABLED
+          ? typeof parsed?.proCloudSpeech === 'boolean'
             ? parsed.proCloudSpeech
-            : shouldDefaultCloudSpeech(),
+            : shouldDefaultCloudSpeech()
+          : false,
       };
     }
   } catch {}
   if (isMobileDevice()) {
     return {
       ...DEFAULT_STATE,
-      aiMode: 'pro_balance',
-      proCloudSpeech: true,
+      aiMode: MANAGED_CLOUD_AI_ENABLED ? 'pro_balance' : 'byok',
+      proCloudSpeech: MANAGED_CLOUD_AI_ENABLED,
     };
   }
   if (isWindowsPlatform()) {
     return {
       ...DEFAULT_STATE,
-      proCloudSpeech: true,
+      proCloudSpeech: MANAGED_CLOUD_AI_ENABLED,
     };
   }
   return { ...DEFAULT_STATE };
@@ -470,8 +475,8 @@ export async function registerAccount(opts: { email: string; password: string; n
     entitlement: res.entitlement || null,
     devices: res.devices || [],
     lastAuthNotice: null,
-    aiMode: 'pro_balance',
-    proCloudSpeech: keepCloudSpeech,
+    aiMode: MANAGED_CLOUD_AI_ENABLED ? 'pro_balance' : 'byok',
+    proCloudSpeech: MANAGED_CLOUD_AI_ENABLED ? keepCloudSpeech : false,
   });
   return res;
 }
@@ -492,8 +497,8 @@ export async function loginAccount(opts: { email: string; password: string }) {
     entitlement: res.entitlement || null,
     devices: res.devices || [],
     lastAuthNotice: null,
-    aiMode: 'pro_balance',
-    proCloudSpeech: keepCloudSpeech,
+    aiMode: MANAGED_CLOUD_AI_ENABLED ? 'pro_balance' : 'byok',
+    proCloudSpeech: MANAGED_CLOUD_AI_ENABLED ? keepCloudSpeech : false,
   });
   return res;
 }

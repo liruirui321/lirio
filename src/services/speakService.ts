@@ -8,6 +8,7 @@ import {
   type TurnFluencyTelemetry,
 } from './fluencyAnalyzer';
 import {
+  MANAGED_CLOUD_AI_ENABLED,
   bytesToBase64,
   fetchSoeToken,
   fetchStreamAsrToken,
@@ -1001,6 +1002,7 @@ async function consumeStreamToken(): Promise<StreamAsrToken | null> {
   const localTok = await buildLocalStreamAsrToken(loadSpeakState().config);
   if (localTok) return localTok;
 
+  if (!MANAGED_CLOUD_AI_ENABLED) return null;
   const acct = getAccountState();
   if (!acct.token || acct.proCloudSpeech === false) return null;
 
@@ -1018,6 +1020,7 @@ async function consumeStreamToken(): Promise<StreamAsrToken | null> {
 }
 
 export function warmupStreamAsr(): void {
+  if (!MANAGED_CLOUD_AI_ENABLED) return;
   const cfg = loadSpeakState().config;
   if (cfg.streamAsrMode === 'api') return;
   const acct = getAccountState();
@@ -1698,7 +1701,7 @@ export class VadVoiceRecorder {
 export async function transcribeVoice(wavBytes: Uint8Array, language: 'en' | 'auto' = 'en'): Promise<string> {
   const acct = getAccountState();
   const isMacDesktop = !isMobileDevice() && !isWindowsPlatform();
-  if (!isMacDesktop && acct.aiMode === 'pro_balance' && acct.proCloudSpeech && acct.token) {
+  if (MANAGED_CLOUD_AI_ENABLED && !isMacDesktop && acct.aiMode === 'pro_balance' && acct.proCloudSpeech && acct.token) {
     try {
       return await proxyTranscribe(wavBytes, '云端语音识别');
     } catch (cloudErr) {
@@ -1722,7 +1725,7 @@ export async function transcribeVoice(wavBytes: Uint8Array, language: 'en' | 'au
       ok: false,
       error: String(localErr),
     });
-    if (acct.token) {
+    if (MANAGED_CLOUD_AI_ENABLED && acct.token) {
       return await proxyTranscribe(wavBytes, '云端语音识别');
     }
     throw localErr;
@@ -1779,7 +1782,7 @@ export async function synthesizeSpeech(
     }
   };
 
-  if (acct.aiMode === 'pro_balance') {
+  if (MANAGED_CLOUD_AI_ENABLED && acct.aiMode === 'pro_balance') {
     const cloudVoice = voiceOverride?.edgeVoice || voiceOverride?.openaiVoice || config.speechVoice;
     try {
       return await invokeFreeTts();
@@ -2492,11 +2495,19 @@ async function callCustomLlm(
   const apiKey = (config.textApiKey || '').trim();
   const model = (config.textModel || '').trim() || 'deepseek-chat';
   if (!baseUrl) {
-    throw new Error('请先在「设置 → AI → 自配置」填写文本模型的 URL。');
+    throw new Error(
+      MANAGED_CLOUD_AI_ENABLED
+        ? '请先在「设置 → AI → 自配置」填写文本模型的 URL。'
+        : '请先在「设置 → 模型」填写文本模型的 URL。',
+    );
   }
   const isLocalEndpoint = /^https?:\/\/(127\.0\.0\.1|localhost)(:|\/|$)/i.test(baseUrl);
   if (!isLocalEndpoint && !apiKey) {
-    throw new Error('请先在「设置 → AI → 自配置」填写 API Key，或启用「官方 API」。');
+    throw new Error(
+      MANAGED_CLOUD_AI_ENABLED
+        ? '请先在「设置 → AI → 自配置」填写 API Key，或启用「官方 API」。'
+        : '请先在「设置 → 模型」填写文本模型的 API Key。',
+    );
   }
   return invoke<string>('speak_chat_remote', {
     baseUrl,
@@ -2515,7 +2526,7 @@ async function callActiveLlm(
   maxTokens?: number,
 ): Promise<string> {
   const acct = getAccountState();
-  if (acct.aiMode === 'pro_balance') {
+  if (MANAGED_CLOUD_AI_ENABLED && acct.aiMode === 'pro_balance') {
     return proxyChat({ messages, temperature, feature, maxTokens });
   }
   return callCustomLlm(config, messages, temperature);
@@ -2529,7 +2540,7 @@ async function callActiveLlmStream(
   onDelta: (delta: string) => void,
 ): Promise<string> {
   const acct = getAccountState();
-  if (acct.aiMode === 'pro_balance') {
+  if (MANAGED_CLOUD_AI_ENABLED && acct.aiMode === 'pro_balance') {
     return proxyChatStream({ messages, temperature, feature }, onDelta);
   }
   const full = await callCustomLlm(config, messages, temperature);

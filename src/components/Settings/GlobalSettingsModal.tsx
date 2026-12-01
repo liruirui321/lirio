@@ -7,6 +7,7 @@ import { collectSanitizedDiagnostics } from '../../services/diagnostics';
 import { CustomSelect, type SelectOption } from '../Corpus/CustomSelect';
 import type { Accent } from '../../services/corpusService';
 import {
+  MANAGED_CLOUD_AI_ENABLED,
   fetchCommunityConfig,
   fetchMyFeedbacks,
   getAccountState,
@@ -84,7 +85,7 @@ import {
 } from '../Icons';
 import { TencentAsrGuideModal } from './TencentAsrGuideModal';
 
-export type GlobalSettingsTab = 'ai' | 'data' | 'feedback';
+export type GlobalSettingsTab = 'account' | 'ai' | 'data' | 'feedback';
 
 const FEEDBACK_CAT_META: Record<
   FeedbackCategory,
@@ -159,7 +160,7 @@ const DEFAULT_COMMUNITY_CONFIG: CommunityConfig = {
 
 export function GlobalSettingsModal({
   open: isOpen,
-  initialTab = 'ai',
+  initialTab = MANAGED_CLOUD_AI_ENABLED ? 'ai' : 'account',
   onClose,
   theme,
   onThemeChange,
@@ -170,7 +171,9 @@ export function GlobalSettingsModal({
   theme: 'light' | 'dark';
   onThemeChange: (next: 'light' | 'dark') => void;
 }) {
-  const [tab, setTab] = useState<GlobalSettingsTab>(initialTab);
+  const [tab, setTab] = useState<GlobalSettingsTab>(() =>
+    MANAGED_CLOUD_AI_ENABLED && initialTab === 'account' ? 'ai' : initialTab,
+  );
   const [persisted, setPersisted] = useState<SpeakPersistedState>(() => loadSpeakState());
   const [account, setAccount] = useState<AccountState>(() => getAccountState());
   const [aiViewMode, setAiViewMode] = useState<'pro_balance' | 'byok'>(() => getAccountState().aiMode);
@@ -219,7 +222,7 @@ export function GlobalSettingsModal({
 
   useLayoutEffect(() => {
     if (isOpen) {
-      setTab(initialTab);
+      setTab(MANAGED_CLOUD_AI_ENABLED && initialTab === 'account' ? 'ai' : initialTab);
       setQrPreviewOpen(false);
       setTencentGuideOpen(false);
     }
@@ -621,6 +624,462 @@ export function GlobalSettingsModal({
     }
   };
 
+  const renderAccountPanel = () =>
+    !account.user ? (
+      <div className="account-auth-card">
+        <div className="account-auth-head">
+          <div className="seg-pill">
+            <button
+              type="button"
+              className={authMode === 'login' ? 'active' : ''}
+              onClick={() => setAuthMode('login')}
+            >
+              登录
+            </button>
+            <button
+              type="button"
+              className={authMode === 'register' ? 'active' : ''}
+              onClick={() => setAuthMode('register')}
+            >
+              注册
+            </button>
+          </div>
+        </div>
+
+        <div className="settings-two-col">
+          <div className="speak-field">
+            <label>账号</label>
+            <input
+              type="text"
+              value={email}
+              placeholder="4–32 位字母/数字/下划线"
+              minLength={4}
+              maxLength={32}
+              autoComplete="username"
+              autoCapitalize="none"
+              spellCheck={false}
+              onChange={(e) => setEmail(e.target.value)}
+            />
+          </div>
+          <div className="speak-field">
+            <label>密码</label>
+            <input
+              type="password"
+              value={password}
+              placeholder="6–32 位，不含空格"
+              minLength={6}
+              maxLength={32}
+              onChange={(e) => setPassword(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && email.trim().length >= 4 && password.length >= 6) void handleAuthSubmit();
+              }}
+            />
+          </div>
+        </div>
+
+        {authMode === 'register' && (
+          <div className="speak-field">
+            <label>昵称</label>
+            <input
+              type="text"
+              value={nickname}
+              placeholder="选填"
+              maxLength={24}
+              onChange={(e) => setNickname(e.target.value)}
+            />
+          </div>
+        )}
+
+        <div className="import-modal-actions">
+          <button
+            type="button"
+            className="primary"
+            disabled={authBusy || email.trim().length < 4 || password.length < 6}
+            onClick={() => void handleAuthSubmit()}
+          >
+            {authBusy ? '请稍候…' : authMode === 'register' ? '注册' : '登录'}
+          </button>
+        </div>
+        <div className="settings-rate-tip" style={{ textAlign: 'center' }}>
+          登录后可云端同步学习记录；不登录也可直接使用本地功能
+        </div>
+      </div>
+    ) : (
+      <>
+        <div className="account-profile-card">
+          <div className="account-profile-top">
+            <div className="account-avatar">{account.user.name.slice(0, 1).toUpperCase()}</div>
+            <div className="account-profile-info">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <strong>{account.user.name}</strong>
+              </div>
+              <small>{account.user.email}</small>
+            </div>
+            <button type="button" onClick={logoutAccount}>
+              退出
+            </button>
+          </div>
+        </div>
+
+        <div className="sync-status-card">
+          <div className="sync-status-head">
+            <strong>本地与云端双同步</strong>
+            <small>
+              {lastSyncAt
+                ? `上次云端备份：${new Date(lastSyncAt).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })}`
+                : '本地已实时保存 · 尚未备份到云端'}
+            </small>
+          </div>
+          <div className="sync-status-actions">
+            <button
+              type="button"
+              className="primary-btn"
+              disabled={syncBusy}
+              onClick={() => void handlePushCloudSync()}
+            >
+              {syncBusy ? '同步中…' : '上传同步'}
+            </button>
+            <button
+              type="button"
+              className="ghost-pill-btn"
+              disabled={syncBusy}
+              onClick={() => void handlePullCloudSync()}
+            >
+              云端恢复
+            </button>
+          </div>
+        </div>
+
+        {MANAGED_CLOUD_AI_ENABLED && (
+          <div className="settings-row-between">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <span style={{ fontSize: 12.5, color: 'var(--muted)' }}>口音</span>
+              <CustomSelect
+                value={config.accent}
+                options={ACCENT_OPTS}
+                minWidth={112}
+                onChange={(val) => updateConfig({ accent: val as Accent })}
+              />
+            </div>
+            <label
+              className="settings-check-line"
+              title="开启后使用云端语音与转写；关闭后使用本机语音与转写"
+            >
+              <input
+                type="checkbox"
+                checked={account.proCloudSpeech}
+                onChange={(e) => updateAccountState({ proCloudSpeech: e.target.checked })}
+              />
+              云端语音
+            </label>
+          </div>
+        )}
+      </>
+    );
+
+  const renderModelConfigPanel = () => (
+    <>
+      <div className="settings-row-between">
+        <span className="settings-section-title">文本模型 API</span>
+      </div>
+
+      <div className="provider-form">
+        <div className="settings-two-col">
+          <div className="speak-field">
+            <label>URL</label>
+            <input
+              type="text"
+              value={config.textApiUrl || ''}
+              placeholder="https://api.deepseek.com/v1"
+              onChange={(e) => updateConfig({ textApiUrl: e.target.value })}
+            />
+          </div>
+          <div className="speak-field">
+            <label>Model</label>
+            <input
+              type="text"
+              value={config.textModel || ''}
+              placeholder="deepseek-chat"
+              onChange={(e) => updateConfig({ textModel: e.target.value })}
+            />
+          </div>
+        </div>
+        <div className="speak-field">
+          <label>API Key</label>
+          <div className="settings-key-row">
+            <input
+              type={showTextKey ? 'text' : 'password'}
+              value={config.textApiKey || ''}
+              placeholder="sk-..."
+              onChange={(e) => updateConfig({ textApiKey: e.target.value })}
+            />
+            <button
+              type="button"
+              className="icon-btn"
+              title={showTextKey ? '隐藏' : '显示'}
+              aria-label="切换密钥"
+              onClick={() => setShowTextKey((s) => !s)}
+            >
+              <IconEye size={15} />
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div className="settings-row-between" style={{ marginTop: 2 }}>
+        <span className="settings-section-title">语音合成</span>
+        <div className="seg-pill">
+          <button
+            type="button"
+            className={config.speechMode !== 'api' ? 'active' : ''}
+            onClick={() => updateConfig({ speechMode: 'local' })}
+          >
+            本地
+          </button>
+          <button
+            type="button"
+            className={config.speechMode === 'api' ? 'active' : ''}
+            onClick={() => updateConfig({ speechMode: 'api' })}
+          >
+            API
+          </button>
+        </div>
+      </div>
+
+      <div className="provider-form">
+        <div className="settings-row-between">
+          <span style={{ fontSize: 12.5, color: 'var(--muted)' }}>口音</span>
+          <CustomSelect
+            value={config.accent}
+            options={ACCENT_OPTS}
+            minWidth={118}
+            onChange={(val) => updateConfig({ accent: val as Accent })}
+          />
+        </div>
+
+        {config.speechMode === 'api' && (
+          <>
+            <div className="settings-two-col">
+              <div className="speak-field">
+                <label>URL</label>
+                <input
+                  type="text"
+                  value={config.speechBaseUrl || ''}
+                  placeholder="https://api.openai.com/v1"
+                  onChange={(e) => updateConfig({ speechBaseUrl: e.target.value })}
+                />
+              </div>
+              <div className="speak-field">
+                <label>Model / Voice</label>
+                <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 84px', gap: 6, width: '100%' }}>
+                  <input
+                    type="text"
+                    value={config.speechModel || ''}
+                    placeholder="tts-1"
+                    style={{ minWidth: 0, width: '100%' }}
+                    onChange={(e) => updateConfig({ speechModel: e.target.value })}
+                  />
+                  <input
+                    type="text"
+                    value={config.speechVoice || ''}
+                    placeholder="alloy"
+                    style={{ minWidth: 0, width: '100%' }}
+                    onChange={(e) => updateConfig({ speechVoice: e.target.value })}
+                  />
+                </div>
+              </div>
+            </div>
+            <div className="speak-field">
+              <label>API Key</label>
+              <div className="settings-key-row">
+                <input
+                  type={showSpeechKey ? 'text' : 'password'}
+                  value={config.speechApiKey || ''}
+                  placeholder="sk-..."
+                  onChange={(e) => updateConfig({ speechApiKey: e.target.value })}
+                />
+                <button
+                  type="button"
+                  className="icon-btn"
+                  title={showSpeechKey ? '隐藏' : '显示'}
+                  aria-label="切换语音密钥"
+                  onClick={() => setShowSpeechKey((s) => !s)}
+                >
+                  <IconEye size={15} />
+                </button>
+              </div>
+            </div>
+          </>
+        )}
+      </div>
+
+      <div className="settings-row-between" style={{ marginTop: 2 }}>
+        <span
+          className="settings-section-title"
+          title="对话时优先走流式转写；未配置或断网自动回退内置 Whisper"
+        >
+          流式语音转写
+        </span>
+        <div className="seg-pill">
+          <button
+            type="button"
+            className={config.streamAsrMode !== 'api' ? 'active' : ''}
+            onClick={() => updateConfig({ streamAsrMode: 'off' })}
+          >
+            本地 Whisper
+          </button>
+          <button
+            type="button"
+            className={config.streamAsrMode === 'api' ? 'active' : ''}
+            onClick={() => updateConfig({ streamAsrMode: 'api' })}
+          >
+            流式 API
+          </button>
+        </div>
+      </div>
+
+      {config.streamAsrMode === 'api' && (
+        <div className="provider-form">
+          {(config.streamAsrProvider || 'tencent') === 'tencent' ? (
+            <>
+              <div className="stream-asr-guide-bar">
+                <div className="stream-asr-guide-info">
+                  <span className="stream-asr-free-pill">每月免费 5 小时</span>
+                  <span className="stream-asr-free-note">个人日常够用 · 未填回退本地 Whisper</span>
+                </div>
+                <button
+                  type="button"
+                  className="stream-asr-guide-btn"
+                  onClick={() => setTencentGuideOpen(true)}
+                >
+                  <IconBulb size={13} />
+                  <span>图文指南</span>
+                </button>
+              </div>
+              <div className="settings-two-col">
+                <div className="speak-field">
+                  <label>供应商</label>
+                  <CustomSelect
+                    value={config.streamAsrProvider || 'tencent'}
+                    options={STREAM_ASR_PROVIDER_OPTS}
+                    minWidth={120}
+                    onChange={(val) =>
+                      updateConfig({
+                        streamAsrProvider: val as SpeakConfig['streamAsrProvider'],
+                      })
+                    }
+                  />
+                </div>
+                <div className="speak-field">
+                  <label>AppId</label>
+                  <input
+                    type="text"
+                    value={config.streamAsrAppId || ''}
+                    placeholder="1300000000"
+                    onChange={(e) => updateConfig({ streamAsrAppId: e.target.value })}
+                  />
+                </div>
+              </div>
+              <div className="settings-two-col">
+                <div className="speak-field">
+                  <label>SecretId</label>
+                  <input
+                    type="text"
+                    value={config.streamAsrSecretId || ''}
+                    placeholder="AKID..."
+                    onChange={(e) => updateConfig({ streamAsrSecretId: e.target.value })}
+                  />
+                </div>
+                <div className="speak-field">
+                  <label>SecretKey</label>
+                  <div className="settings-key-row">
+                    <input
+                      type={showStreamAsrKey ? 'text' : 'password'}
+                      value={config.streamAsrApiKey || ''}
+                      placeholder="SecretKey..."
+                      onChange={(e) => updateConfig({ streamAsrApiKey: e.target.value })}
+                    />
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      title={showStreamAsrKey ? '隐藏' : '显示'}
+                      aria-label="切换流式转写密钥"
+                      onClick={() => setShowStreamAsrKey((s) => !s)}
+                    >
+                      <IconEye size={15} />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </>
+          ) : (
+            <div className="settings-two-col">
+              <div className="speak-field">
+                <label>供应商</label>
+                <CustomSelect
+                  value={config.streamAsrProvider || 'tencent'}
+                  options={STREAM_ASR_PROVIDER_OPTS}
+                  minWidth={120}
+                  onChange={(val) =>
+                    updateConfig({
+                      streamAsrProvider: val as SpeakConfig['streamAsrProvider'],
+                    })
+                  }
+                />
+              </div>
+              <div className="speak-field">
+                <label>API Key</label>
+                <div className="settings-key-row">
+                  <input
+                    type={showStreamAsrKey ? 'text' : 'password'}
+                    value={config.streamAsrApiKey || ''}
+                    placeholder="填写 API Key..."
+                    onChange={(e) => updateConfig({ streamAsrApiKey: e.target.value })}
+                  />
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    title={showStreamAsrKey ? '隐藏' : '显示'}
+                    aria-label="切换流式转写密钥"
+                    onClick={() => setShowStreamAsrKey((s) => !s)}
+                  >
+                    <IconEye size={15} />
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      <div className="import-modal-actions" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flex: 1 }}>
+          <button type="button" disabled={testingConn} onClick={() => void handleTestConn()}>
+            {testingConn ? '测试中…' : '测试连接'}
+          </button>
+          {testResult && (
+            <span
+              title={testResult.msg}
+              style={{
+                fontSize: 12,
+                fontWeight: 500,
+                color: testResult.ok ? 'var(--accent-bright)' : 'var(--danger)',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {testResult.msg}
+            </span>
+          )}
+        </div>
+        <button type="button" className="primary" onClick={onClose}>
+          完成
+        </button>
+      </div>
+    </>
+  );
+
   return (
     <>
       <div className="import-modal-backdrop" onClick={onClose}>
@@ -635,12 +1094,21 @@ export function GlobalSettingsModal({
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
             <h2>设置</h2>
             <div className="seg-pill" role="tablist">
+              {!MANAGED_CLOUD_AI_ENABLED && (
+                <button
+                  type="button"
+                  className={tab === 'account' ? 'active' : ''}
+                  onClick={() => setTab('account')}
+                >
+                  账号
+                </button>
+              )}
               <button
                 type="button"
                 className={tab === 'ai' ? 'active' : ''}
                 onClick={() => setTab('ai')}
               >
-                账号
+                {MANAGED_CLOUD_AI_ENABLED ? '账号' : '模型'}
               </button>
               <button
                 type="button"
@@ -676,506 +1144,67 @@ export function GlobalSettingsModal({
           </div>
         )}
 
+        {!MANAGED_CLOUD_AI_ENABLED && tab === 'account' && (
+          <div className="settings-tab-body">
+            {renderAccountPanel()}
+          </div>
+        )}
+
         {tab === 'ai' && (
           <div className="settings-tab-body">
-            <div className="seg-pill settings-mode-bar" role="tablist">
-              <button
-                type="button"
-                className={aiViewMode === 'pro_balance' ? 'active' : ''}
-                onClick={() => handleViewAiMode('pro_balance')}
-              >
-                <span>云端服务</span>
-                {account.aiMode === 'pro_balance' && (
-                  <span className="ai-active-dot" title="当前生效通道" aria-label="当前生效" />
-                )}
-              </button>
-              <button
-                type="button"
-                className={aiViewMode === 'byok' ? 'active' : ''}
-                onClick={() => handleViewAiMode('byok')}
-              >
-                <span>自配置</span>
-                {account.aiMode === 'byok' && (
-                  <span className="ai-active-dot" title="当前生效通道" aria-label="当前生效" />
-                )}
-              </button>
-            </div>
-
-            {aiViewMode !== account.aiMode && (
-              <div className="ai-channel-switch-bar">
-                <span>当前生效：{account.aiMode === 'pro_balance' ? '云端服务' : '自配置'}</span>
-                {aiViewMode === 'pro_balance' ? (
+            {MANAGED_CLOUD_AI_ENABLED ? (
+              <>
+                <div className="seg-pill settings-mode-bar" role="tablist">
                   <button
                     type="button"
-                    className="primary-btn"
-                    disabled={!account.user}
-                    onClick={() => handleActivateAiMode('pro_balance')}
+                    className={aiViewMode === 'pro_balance' ? 'active' : ''}
+                    onClick={() => handleViewAiMode('pro_balance')}
                   >
-                    {account.user ? '启用云端服务' : '登录后可启用'}
+                    <span>云端服务</span>
+                    {account.aiMode === 'pro_balance' && (
+                      <span className="ai-active-dot" title="当前生效通道" aria-label="当前生效" />
+                    )}
                   </button>
-                ) : (
                   <button
                     type="button"
-                    className="primary-btn"
-                    onClick={() => handleActivateAiMode('byok')}
+                    className={aiViewMode === 'byok' ? 'active' : ''}
+                    onClick={() => handleViewAiMode('byok')}
                   >
-                    启用自配置
+                    <span>自配置</span>
+                    {account.aiMode === 'byok' && (
+                      <span className="ai-active-dot" title="当前生效通道" aria-label="当前生效" />
+                    )}
                   </button>
-                )}
-              </div>
-            )}
-
-            {aiViewMode === 'pro_balance' ? (
-              !account.user ? (
-                <div className="account-auth-card">
-                  <div className="account-auth-head">
-                    <div className="seg-pill">
-                      <button
-                        type="button"
-                        className={authMode === 'login' ? 'active' : ''}
-                        onClick={() => setAuthMode('login')}
-                      >
-                        登录
-                      </button>
-                      <button
-                        type="button"
-                        className={authMode === 'register' ? 'active' : ''}
-                        onClick={() => setAuthMode('register')}
-                      >
-                        注册
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="settings-two-col">
-                    <div className="speak-field">
-                      <label>账号</label>
-                      <input
-                        type="text"
-                        value={email}
-                        placeholder="4–32 位字母/数字/下划线"
-                        minLength={4}
-                        maxLength={32}
-                        autoComplete="username"
-                        autoCapitalize="none"
-                        spellCheck={false}
-                        onChange={(e) => setEmail(e.target.value)}
-                      />
-                    </div>
-                    <div className="speak-field">
-                      <label>密码</label>
-                      <input
-                        type="password"
-                        value={password}
-                        placeholder="6–32 位，不含空格"
-                        minLength={6}
-                        maxLength={32}
-                        onChange={(e) => setPassword(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' && email.trim().length >= 4 && password.length >= 6) void handleAuthSubmit();
-                        }}
-                      />
-                    </div>
-                  </div>
-
-                  {authMode === 'register' && (
-                    <div className="speak-field">
-                      <label>昵称</label>
-                      <input
-                        type="text"
-                        value={nickname}
-                        placeholder="选填"
-                        maxLength={24}
-                        onChange={(e) => setNickname(e.target.value)}
-                      />
-                    </div>
-                  )}
-
-                    <div className="import-modal-actions">
-                    <button
-                      type="button"
-                      className="primary"
-                      disabled={authBusy || email.trim().length < 4 || password.length < 6}
-                      onClick={() => void handleAuthSubmit()}
-                    >
-                      {authBusy ? '请稍候…' : authMode === 'register' ? '注册' : '登录'}
-                    </button>
-                  </div>
-                  <div className="settings-rate-tip" style={{ textAlign: 'center' }}>
-                    登录后可云端同步学习记录；不登录也可直接使用本地功能
-                  </div>
                 </div>
-              ) : (
-                <>
-                  <div className="account-profile-card">
-                    <div className="account-profile-top">
-                      <div className="account-avatar">{account.user.name.slice(0, 1).toUpperCase()}</div>
-                      <div className="account-profile-info">
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                          <strong>{account.user.name}</strong>
-                        </div>
-                        <small>{account.user.email}</small>
-                      </div>
-                      <button type="button" onClick={logoutAccount}>
-                        退出
-                      </button>
-                    </div>
-                  </div>
 
-                  <div className="sync-status-card">
-                    <div className="sync-status-head">
-                      <strong>本地与云端双同步</strong>
-                      <small>
-                        {lastSyncAt
-                          ? `上次云端备份：${new Date(lastSyncAt).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })}`
-                          : '本地已实时保存 · 尚未备份到云端'}
-                      </small>
-                    </div>
-                    <div className="sync-status-actions">
+                {aiViewMode !== account.aiMode && (
+                  <div className="ai-channel-switch-bar">
+                    <span>当前生效：{account.aiMode === 'pro_balance' ? '云端服务' : '自配置'}</span>
+                    {aiViewMode === 'pro_balance' ? (
                       <button
                         type="button"
                         className="primary-btn"
-                        disabled={syncBusy}
-                        onClick={() => void handlePushCloudSync()}
+                        disabled={!account.user}
+                        onClick={() => handleActivateAiMode('pro_balance')}
                       >
-                        {syncBusy ? '同步中…' : '上传同步'}
+                        {account.user ? '启用云端服务' : '登录后可启用'}
                       </button>
-                      <button
-                        type="button"
-                        className="ghost-pill-btn"
-                        disabled={syncBusy}
-                        onClick={() => void handlePullCloudSync()}
-                      >
-                        云端恢复
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="settings-row-between">
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                      <span style={{ fontSize: 12.5, color: 'var(--muted)' }}>口音</span>
-                      <CustomSelect
-                        value={config.accent}
-                        options={ACCENT_OPTS}
-                        minWidth={112}
-                        onChange={(val) => updateConfig({ accent: val as Accent })}
-                      />
-                    </div>
-                    <label
-                      className="settings-check-line"
-                      title="开启后使用云端语音与转写；关闭后使用本机语音与转写"
-                    >
-                      <input
-                        type="checkbox"
-                        checked={account.proCloudSpeech}
-                        onChange={(e) => updateAccountState({ proCloudSpeech: e.target.checked })}
-                      />
-                      云端语音
-                    </label>
-                  </div>
-                </>
-              )
-            ) : (
-              <>
-                <div className="settings-row-between">
-                  <span className="settings-section-title">文本模型 API</span>
-                </div>
-
-                <div className="provider-form">
-                  <div className="settings-two-col">
-                    <div className="speak-field">
-                      <label>URL</label>
-                      <input
-                        type="text"
-                        value={config.textApiUrl || ''}
-                        placeholder="https://api.deepseek.com/v1"
-                        onChange={(e) => updateConfig({ textApiUrl: e.target.value })}
-                      />
-                    </div>
-                    <div className="speak-field">
-                      <label>Model</label>
-                      <input
-                        type="text"
-                        value={config.textModel || ''}
-                        placeholder="deepseek-chat"
-                        onChange={(e) => updateConfig({ textModel: e.target.value })}
-                      />
-                    </div>
-                  </div>
-                  <div className="speak-field">
-                    <label>API Key</label>
-                    <div className="settings-key-row">
-                      <input
-                        type={showTextKey ? 'text' : 'password'}
-                        value={config.textApiKey || ''}
-                        placeholder="sk-..."
-                        onChange={(e) => updateConfig({ textApiKey: e.target.value })}
-                      />
-                      <button
-                        type="button"
-                        className="icon-btn"
-                        title={showTextKey ? '隐藏' : '显示'}
-                        aria-label="切换密钥"
-                        onClick={() => setShowTextKey((s) => !s)}
-                      >
-                        <IconEye size={15} />
-                      </button>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="settings-row-between" style={{ marginTop: 2 }}>
-                  <span className="settings-section-title">语音合成</span>
-                  <div className="seg-pill">
-                    <button
-                      type="button"
-                      className={config.speechMode !== 'api' ? 'active' : ''}
-                      onClick={() => updateConfig({ speechMode: 'local' })}
-                    >
-                      本地
-                    </button>
-                    <button
-                      type="button"
-                      className={config.speechMode === 'api' ? 'active' : ''}
-                      onClick={() => updateConfig({ speechMode: 'api' })}
-                    >
-                      API
-                    </button>
-                  </div>
-                </div>
-
-                <div className="provider-form">
-                  <div className="settings-row-between">
-                    <span style={{ fontSize: 12.5, color: 'var(--muted)' }}>口音</span>
-                    <CustomSelect
-                      value={config.accent}
-                      options={ACCENT_OPTS}
-                      minWidth={118}
-                      onChange={(val) => updateConfig({ accent: val as Accent })}
-                    />
-                  </div>
-
-                  {config.speechMode === 'api' && (
-                    <>
-                      <div className="settings-two-col">
-                        <div className="speak-field">
-                          <label>URL</label>
-                          <input
-                            type="text"
-                            value={config.speechBaseUrl || ''}
-                            placeholder="https://api.openai.com/v1"
-                            onChange={(e) => updateConfig({ speechBaseUrl: e.target.value })}
-                          />
-                        </div>
-                        <div className="speak-field">
-                          <label>Model / Voice</label>
-                          <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 84px', gap: 6, width: '100%' }}>
-                            <input
-                              type="text"
-                              value={config.speechModel || ''}
-                              placeholder="tts-1"
-                              style={{ minWidth: 0, width: '100%' }}
-                              onChange={(e) => updateConfig({ speechModel: e.target.value })}
-                            />
-                            <input
-                              type="text"
-                              value={config.speechVoice || ''}
-                              placeholder="alloy"
-                              style={{ minWidth: 0, width: '100%' }}
-                              onChange={(e) => updateConfig({ speechVoice: e.target.value })}
-                            />
-                          </div>
-                        </div>
-                      </div>
-                      <div className="speak-field">
-                        <label>API Key</label>
-                        <div className="settings-key-row">
-                          <input
-                            type={showSpeechKey ? 'text' : 'password'}
-                            value={config.speechApiKey || ''}
-                            placeholder="sk-..."
-                            onChange={(e) => updateConfig({ speechApiKey: e.target.value })}
-                          />
-                          <button
-                            type="button"
-                            className="icon-btn"
-                            title={showSpeechKey ? '隐藏' : '显示'}
-                            aria-label="切换语音密钥"
-                            onClick={() => setShowSpeechKey((s) => !s)}
-                          >
-                            <IconEye size={15} />
-                          </button>
-                        </div>
-                      </div>
-                    </>
-                  )}
-                </div>
-
-                <div className="settings-row-between" style={{ marginTop: 2 }}>
-                  <span
-                    className="settings-section-title"
-                    title="对话时优先走流式转写；未配置或断网自动回退内置 Whisper"
-                  >
-                    流式语音转写
-                  </span>
-                  <div className="seg-pill">
-                    <button
-                      type="button"
-                      className={config.streamAsrMode !== 'api' ? 'active' : ''}
-                      onClick={() => updateConfig({ streamAsrMode: 'off' })}
-                    >
-                      本地 Whisper
-                    </button>
-                    <button
-                      type="button"
-                      className={config.streamAsrMode === 'api' ? 'active' : ''}
-                      onClick={() => updateConfig({ streamAsrMode: 'api' })}
-                    >
-                      流式 API
-                    </button>
-                  </div>
-                </div>
-
-                {config.streamAsrMode === 'api' && (
-                  <div className="provider-form">
-                    {(config.streamAsrProvider || 'tencent') === 'tencent' ? (
-                      <>
-                        <div className="stream-asr-guide-bar">
-                          <div className="stream-asr-guide-info">
-                            <span className="stream-asr-free-pill">每月免费 5 小时</span>
-                            <span className="stream-asr-free-note">个人日常够用 · 未填回退本地 Whisper</span>
-                          </div>
-                          <button
-                            type="button"
-                            className="stream-asr-guide-btn"
-                            onClick={() => setTencentGuideOpen(true)}
-                          >
-                            <IconBulb size={13} />
-                            <span>图文指南</span>
-                          </button>
-                        </div>
-                        <div className="settings-two-col">
-                          <div className="speak-field">
-                            <label>供应商</label>
-                            <CustomSelect
-                              value={config.streamAsrProvider || 'tencent'}
-                              options={STREAM_ASR_PROVIDER_OPTS}
-                              minWidth={120}
-                              onChange={(val) =>
-                                updateConfig({
-                                  streamAsrProvider: val as SpeakConfig['streamAsrProvider'],
-                                })
-                              }
-                            />
-                          </div>
-                          <div className="speak-field">
-                            <label>AppId</label>
-                            <input
-                              type="text"
-                              value={config.streamAsrAppId || ''}
-                              placeholder="1300000000"
-                              onChange={(e) => updateConfig({ streamAsrAppId: e.target.value })}
-                            />
-                          </div>
-                        </div>
-                        <div className="settings-two-col">
-                          <div className="speak-field">
-                            <label>SecretId</label>
-                            <input
-                              type="text"
-                              value={config.streamAsrSecretId || ''}
-                              placeholder="AKID..."
-                              onChange={(e) => updateConfig({ streamAsrSecretId: e.target.value })}
-                            />
-                          </div>
-                          <div className="speak-field">
-                            <label>SecretKey</label>
-                            <div className="settings-key-row">
-                              <input
-                                type={showStreamAsrKey ? 'text' : 'password'}
-                                value={config.streamAsrApiKey || ''}
-                                placeholder="SecretKey..."
-                                onChange={(e) => updateConfig({ streamAsrApiKey: e.target.value })}
-                              />
-                              <button
-                                type="button"
-                                className="icon-btn"
-                                title={showStreamAsrKey ? '隐藏' : '显示'}
-                                aria-label="切换流式转写密钥"
-                                onClick={() => setShowStreamAsrKey((s) => !s)}
-                              >
-                                <IconEye size={15} />
-                              </button>
-                            </div>
-                          </div>
-                        </div>
-                      </>
                     ) : (
-                      <div className="settings-two-col">
-                        <div className="speak-field">
-                          <label>供应商</label>
-                          <CustomSelect
-                            value={config.streamAsrProvider || 'tencent'}
-                            options={STREAM_ASR_PROVIDER_OPTS}
-                            minWidth={120}
-                            onChange={(val) =>
-                              updateConfig({
-                                streamAsrProvider: val as SpeakConfig['streamAsrProvider'],
-                              })
-                            }
-                          />
-                        </div>
-                        <div className="speak-field">
-                          <label>API Key</label>
-                          <div className="settings-key-row">
-                            <input
-                              type={showStreamAsrKey ? 'text' : 'password'}
-                              value={config.streamAsrApiKey || ''}
-                              placeholder="填写 API Key..."
-                              onChange={(e) => updateConfig({ streamAsrApiKey: e.target.value })}
-                            />
-                            <button
-                              type="button"
-                              className="icon-btn"
-                              title={showStreamAsrKey ? '隐藏' : '显示'}
-                              aria-label="切换流式转写密钥"
-                              onClick={() => setShowStreamAsrKey((s) => !s)}
-                            >
-                              <IconEye size={15} />
-                            </button>
-                          </div>
-                        </div>
-                      </div>
+                      <button
+                        type="button"
+                        className="primary-btn"
+                        onClick={() => handleActivateAiMode('byok')}
+                      >
+                        启用自配置
+                      </button>
                     )}
                   </div>
                 )}
 
-                <div className="import-modal-actions" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flex: 1 }}>
-                    <button type="button" disabled={testingConn} onClick={() => void handleTestConn()}>
-                      {testingConn ? '测试中…' : '测试连接'}
-                    </button>
-                    {testResult && (
-                      <span
-                        title={testResult.msg}
-                        style={{
-                          fontSize: 12,
-                          fontWeight: 500,
-                          color: testResult.ok ? 'var(--accent-bright)' : 'var(--danger)',
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                          whiteSpace: 'nowrap',
-                        }}
-                      >
-                        {testResult.msg}
-                      </span>
-                    )}
-                  </div>
-                  <button type="button" className="primary" onClick={onClose}>
-                    完成
-                  </button>
-                </div>
+                {aiViewMode === 'pro_balance' ? renderAccountPanel() : renderModelConfigPanel()}
               </>
+            ) : (
+              renderModelConfigPanel()
             )}
           </div>
         )}

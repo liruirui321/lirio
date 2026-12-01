@@ -3,7 +3,7 @@ import { listen } from '@tauri-apps/api/event';
 import { appCacheDir, join } from '@tauri-apps/api/path';
 import { mkdir, readFile, writeFile } from '@tauri-apps/plugin-fs';
 import type { Project } from '../types/project';
-import { getAccountState, proxyTranscribe } from './accountService';
+import { MANAGED_CLOUD_AI_ENABLED, getAccountState, proxyTranscribe } from './accountService';
 import { audioEngine } from './audioEngine';
 import { sentences } from './dictation';
 import { projectService } from './projectService';
@@ -258,7 +258,7 @@ export async function prepareAudioFilesForImport(opts: {
       } catch (localErr) {
         const msg = String(localErr);
         const missingOffline = /离线识别组件缺失|model\.bin|whisper-cli/i.test(msg);
-        if (missingOffline && getAccountState().token) {
+        if (MANAGED_CLOUD_AI_ENABLED && missingOffline && getAccountState().token) {
           result = await transcribeViaCloudSpans(wavBytes, signal, (done, total) => {
             emit('transcribe', `正在云端识别语音片段 ${done}/${total}…`);
           });

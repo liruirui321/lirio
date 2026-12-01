@@ -35,6 +35,7 @@ import {
   type UpdateState,
 } from './services/updaterService';
 import {
+  MANAGED_CLOUD_AI_ENABLED,
   getAccountState,
   getDeviceIdentity,
   refreshAccountMe,
@@ -118,7 +119,9 @@ function isSupportedAudioPath(p: string): boolean {
 export default function App() {
   const { project, setProject, setBlobUrl, addRecordingBlob } = useProjectStore();
   const { setDuration, setCurrentTime } = usePlayerStore();
-  const [settingsTab, setSettingsTab] = useState<GlobalSettingsTab>('ai');
+  const [settingsTab, setSettingsTab] = useState<GlobalSettingsTab>(() =>
+    MANAGED_CLOUD_AI_ENABLED ? 'ai' : 'account',
+  );
   const [accountState, setAccountState] = useState<AccountState>(() => getAccountState());
 
   const [hub, setHub] = useState<HubSection>('home');
@@ -1157,11 +1160,16 @@ export default function App() {
 
         <button
           type="button"
-          className={`icon-btn topbar-account-btn${settingsOpen && settingsTab === 'ai' ? ' active' : ''}`}
+          className={`icon-btn topbar-account-btn${
+            settingsOpen &&
+            (settingsTab === 'account' || (MANAGED_CLOUD_AI_ENABLED && settingsTab === 'ai'))
+              ? ' active'
+              : ''
+          }`}
           title={accountState.user ? `${accountState.user.name} · 账号与云同步` : '账号、云同步与设置'}
           aria-label="账号与设置"
           onClick={() => {
-            setSettingsTab('ai');
+            setSettingsTab(MANAGED_CLOUD_AI_ENABLED ? 'ai' : 'account');
             setSettingsOpen(true);
           }}
         >

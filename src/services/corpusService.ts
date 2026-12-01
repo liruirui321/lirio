@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { save } from '@tauri-apps/plugin-dialog';
 import { writeFile } from '@tauri-apps/plugin-fs';
-import { proxyTts } from './accountService';
+import { MANAGED_CLOUD_AI_ENABLED, proxyTts } from './accountService';
 import { saveStateBackup } from './stateSync';
 
 export type Accent = 'uk' | 'us' | 'au' | 'in';
@@ -498,6 +498,9 @@ export async function getWordAudio(word: string, accent: Accent): Promise<{ url:
       audioUrlCache.set(key, entry);
       return entry;
     } catch (nativeErr) {
+      if (!MANAGED_CLOUD_AI_ENABLED) {
+        throw nativeErr;
+      }
       const url = await proxyTts(word.trim(), accent, undefined, '词卡发音').catch(() => {
         throw nativeErr;
       });

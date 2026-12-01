@@ -1,3 +1,5 @@
+import { MANAGED_CLOUD_AI_ENABLED } from '../../services/accountService';
+import type { GlobalSettingsTab } from '../Settings/GlobalSettingsModal';
 import {
   IconBack,
   IconBookmark,
@@ -27,7 +29,7 @@ interface MobileTopBarProps {
   userName?: string | null;
   theme: 'light' | 'dark';
   onToggleTheme: () => void;
-  onOpenSettings: (tab: 'ai' | 'data' | 'feedback') => void;
+  onOpenSettings: (tab: GlobalSettingsTab) => void;
   onBackListeningLibrary: () => void;
   onSelectListeningMode: (mode: MobileListeningMode) => void;
   onOpenStats: () => void;
@@ -168,7 +170,7 @@ export function MobileTopBar({
             type="button"
             className="account-topbar-pill mobile-acct-pill"
             aria-label="账号与设置"
-            onClick={() => onOpenSettings('ai')}
+            onClick={() => onOpenSettings(MANAGED_CLOUD_AI_ENABLED ? 'ai' : 'account')}
           >
             <IconUser size={14} />
             <span>{userName}</span>
@@ -178,7 +180,11 @@ export function MobileTopBar({
             type="button"
             className="icon-btn"
             aria-label="设置"
-            onClick={() => onOpenSettings(hub === 'home' ? 'ai' : 'data')}
+            onClick={() =>
+              onOpenSettings(
+                hub === 'home' ? (MANAGED_CLOUD_AI_ENABLED ? 'ai' : 'account') : 'data',
+              )
+            }
           >
             {hub === 'home' ? <IconUser size={17} /> : <IconSettings size={17} />}
           </button>
