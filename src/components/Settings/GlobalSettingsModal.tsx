@@ -141,8 +141,8 @@ const ACCENT_OPTS: SelectOption[] = [
 ];
 
 const STREAM_ASR_PROVIDER_OPTS: SelectOption[] = [
-  { value: 'tencent', label: '腾讯云实时语音（国内直连）' },
-  { value: 'deepgram', label: 'Deepgram（Nova）' },
+  { value: 'tencent', label: '腾讯云' },
+  { value: 'deepgram', label: 'Deepgram' },
   { value: 'soniox', label: 'Soniox' },
 ];
 
@@ -1007,7 +1007,12 @@ export function GlobalSettingsModal({
                 </div>
 
                 <div className="settings-row-between" style={{ marginTop: 2 }}>
-                  <span className="settings-section-title">流式语音转写</span>
+                  <span
+                    className="settings-section-title"
+                    title="对话时优先走流式转写；未配置或断网自动回退内置 Whisper"
+                  >
+                    流式语音转写
+                  </span>
                   <div className="seg-pill">
                     <button
                       type="button"
@@ -1026,61 +1031,43 @@ export function GlobalSettingsModal({
                   </div>
                 </div>
 
-                <div className="provider-form">
-                  {config.streamAsrMode === 'api' && (
-                    <>
-                      <div className="settings-two-col">
-                        <div className="speak-field">
-                          <label>供应商</label>
-                          <CustomSelect
-                            value={config.streamAsrProvider || 'tencent'}
-                            options={STREAM_ASR_PROVIDER_OPTS}
-                            minWidth={160}
-                            onChange={(val) =>
-                              updateConfig({
-                                streamAsrProvider: val as SpeakConfig['streamAsrProvider'],
-                              })
-                            }
-                          />
+                {config.streamAsrMode === 'api' && (
+                  <div className="provider-form">
+                    {(config.streamAsrProvider || 'tencent') === 'tencent' ? (
+                      <>
+                        <div className="settings-two-col">
+                          <div className="speak-field">
+                            <label>供应商</label>
+                            <CustomSelect
+                              value={config.streamAsrProvider || 'tencent'}
+                              options={STREAM_ASR_PROVIDER_OPTS}
+                              minWidth={120}
+                              onChange={(val) =>
+                                updateConfig({
+                                  streamAsrProvider: val as SpeakConfig['streamAsrProvider'],
+                                })
+                              }
+                            />
+                          </div>
+                          <div className="speak-field">
+                            <label>AppId</label>
+                            <input
+                              type="text"
+                              value={config.streamAsrAppId || ''}
+                              placeholder="1300000000"
+                              onChange={(e) => updateConfig({ streamAsrAppId: e.target.value })}
+                            />
+                          </div>
                         </div>
-                        <div className="speak-field">
-                          <label>Model</label>
-                          <input
-                            type="text"
-                            value={config.streamAsrModel || ''}
-                            placeholder={
-                              (config.streamAsrProvider || 'tencent') === 'tencent'
-                                ? '16k_zh_large'
-                                : (config.streamAsrProvider || 'tencent') === 'deepgram'
-                                  ? 'nova-2'
-                                  : 'stt-rt-preview'
-                            }
-                            onChange={(e) => updateConfig({ streamAsrModel: e.target.value })}
-                          />
-                        </div>
-                      </div>
-
-                      {(config.streamAsrProvider || 'tencent') === 'tencent' ? (
-                        <>
-                          <div className="settings-two-col">
-                            <div className="speak-field">
-                              <label>AppId</label>
-                              <input
-                                type="text"
-                                value={config.streamAsrAppId || ''}
-                                placeholder="例如：1300000000"
-                                onChange={(e) => updateConfig({ streamAsrAppId: e.target.value })}
-                              />
-                            </div>
-                            <div className="speak-field">
-                              <label>SecretId</label>
-                              <input
-                                type="text"
-                                value={config.streamAsrSecretId || ''}
-                                placeholder="AKID..."
-                                onChange={(e) => updateConfig({ streamAsrSecretId: e.target.value })}
-                              />
-                            </div>
+                        <div className="settings-two-col">
+                          <div className="speak-field">
+                            <label>SecretId</label>
+                            <input
+                              type="text"
+                              value={config.streamAsrSecretId || ''}
+                              placeholder="AKID..."
+                              onChange={(e) => updateConfig({ streamAsrSecretId: e.target.value })}
+                            />
                           </div>
                           <div className="speak-field">
                             <label>SecretKey</label>
@@ -1102,8 +1089,23 @@ export function GlobalSettingsModal({
                               </button>
                             </div>
                           </div>
-                        </>
-                      ) : (
+                        </div>
+                      </>
+                    ) : (
+                      <div className="settings-two-col">
+                        <div className="speak-field">
+                          <label>供应商</label>
+                          <CustomSelect
+                            value={config.streamAsrProvider || 'tencent'}
+                            options={STREAM_ASR_PROVIDER_OPTS}
+                            minWidth={120}
+                            onChange={(val) =>
+                              updateConfig({
+                                streamAsrProvider: val as SpeakConfig['streamAsrProvider'],
+                              })
+                            }
+                          />
+                        </div>
                         <div className="speak-field">
                           <label>API Key</label>
                           <div className="settings-key-row">
@@ -1124,13 +1126,10 @@ export function GlobalSettingsModal({
                             </button>
                           </div>
                         </div>
-                      )}
-                    </>
-                  )}
-                  <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>
-                    对话时优先走流式实时转写；未配置或断网时自动回退内置 Whisper。
+                      </div>
+                    )}
                   </div>
-                </div>
+                )}
 
                 <div className="import-modal-actions" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flex: 1 }}>

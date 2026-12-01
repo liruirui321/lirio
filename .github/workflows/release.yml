@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v0.5.4 or v0.5.4-win-android)'
+        description: 'Release tag (e.g. v0.5.5 or v0.5.5-win-android)'
         required: true
-        default: 'v0.5.4'
+        default: 'v0.5.5'
 
 permissions:
   contents: write
