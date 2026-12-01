@@ -68,6 +68,17 @@ export function formatStudyDuration(seconds: number): string {
   return rem > 0 ? `${h}h ${rem}m` : `${h} 小时`;
 }
 
+export function formatCompactStudyDuration(seconds: number): string {
+  const s = Math.max(0, Math.round(Number(seconds) || 0));
+  if (s === 0) return '';
+  if (s < 60) return '<1m';
+  const mins = Math.floor(s / 60);
+  if (mins < 60) return `${mins}m`;
+  const h = Math.floor(mins / 60);
+  const rem = mins % 60;
+  return rem > 0 ? `${h}h ${rem}m` : `${h}h`;
+}
+
 export function loadStudyTimeState(): StudyTimeState {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
@@ -249,6 +260,109 @@ const WEEKDAY_LABELS = ['周日', '周一', '周二', '周三', '周四', '周�
 function parseDateKeyLocal(dateKey: string): Date {
   const [y, m, d] = dateKey.split('-').map(Number);
   return new Date(y, (m || 1) - 1, d || 1);
+}
+
+export interface CalendarDayCell extends HeatmapCell {
+  day: number;
+  weekdayLabel: string;
+  isFuture: boolean;
+}
+
+export interface MonthCalendarGrid {
+  year: number;
+  monthIndex: number;
+  leadingBlanks: number;
+  days: CalendarDayCell[];
+  studiedDays: number;
+  elapsedDays: number;
+  totalActiveSec: number;
+  listeningSec: number;
+  wordsSec: number;
+  speakSec: number;
+}
+
+export function getMonthCalendarGrid(
+  state: StudyTimeState,
+  year: number,
+  monthIndex: number,
+  filter: 'all' | StudyModule = 'all',
+): MonthCalendarGrid {
+  const now = new Date();
+  const todayDate = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const todayKey = formatLocalDateKey(todayDate);
+  const firstDay = new Date(year, monthIndex, 1);
+  const leadingBlanks = (firstDay.getDay() + 6) % 7; // Mon=0 .. Sun=6
+  const daysInMonth = new Date(year, monthIndex + 1, 0).getDate();
+
+  const days: CalendarDayCell[] = [];
+  let studiedDays = 0;
+  let elapsedDays = 0;
+  let totalActiveSec = 0;
+  let sumListening = 0;
+  let sumWords = 0;
+  let sumSpeak = 0;
+
+  for (let day = 1; day <= daysInMonth; day++) {
+    const d = new Date(year, monthIndex, day);
+    const dateKey = formatLocalDateKey(d);
+    const isFuture = d > todayDate;
+    const isToday = dateKey === todayKey;
+    const b = state.days[dateKey];
+    const listeningSec = b?.listeningSec || 0;
+    const wordsSec = b?.wordsSec || 0;
+    const speakSec = b?.speakSec || 0;
+    const totalSec = listeningSec + wordsSec + speakSec;
+    const activeSec =
+      filter === 'listening'
+        ? listeningSec
+        : filter === 'words'
+          ? wordsSec
+          : filter === 'speak'
+            ? speakSec
+            : totalSec;
+
+    let level: 0 | 1 | 2 | 3 | 4 = 0;
+    if (activeSec > 0 && activeSec < 300) level = 1;
+    else if (activeSec >= 300 && activeSec < 900) level = 2;
+    else if (activeSec >= 900 && activeSec < 1800) level = 3;
+    else if (activeSec >= 1800) level = 4;
+
+    if (!isFuture) {
+      elapsedDays++;
+      if (activeSec > 0) studiedDays++;
+    }
+    totalActiveSec += activeSec;
+    sumListening += listeningSec;
+    sumWords += wordsSec;
+    sumSpeak += speakSec;
+
+    days.push({
+      dateKey,
+      day,
+      weekdayLabel: WEEKDAY_LABELS[d.getDay()],
+      listeningSec,
+      wordsSec,
+      speakSec,
+      totalSec,
+      activeSec,
+      level,
+      isToday,
+      isFuture,
+    });
+  }
+
+  return {
+    year,
+    monthIndex,
+    leadingBlanks,
+    days,
+    studiedDays,
+    elapsedDays,
+    totalActiveSec,
+    listeningSec: sumListening,
+    wordsSec: sumWords,
+    speakSec: sumSpeak,
+  };
 }
 
 export function getStudyPeriodSummary(

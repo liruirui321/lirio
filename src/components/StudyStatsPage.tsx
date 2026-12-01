@@ -220,9 +220,9 @@ export function StudyStatsPage({
           </div>
         </section>
 
-        <section className="study-stats-section" aria-label="26 周学习分布">
+        <section className="study-stats-section" aria-label="学习日历">
           <div className="study-section-head">
-            <h2>26 周学习分布</h2>
+            <h2>学习日历</h2>
           </div>
           <StudyHeatmap embedded hideSummary onJumpModule={onJumpModule} />
         </section>
