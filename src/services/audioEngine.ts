@@ -3,19 +3,84 @@ export class AudioEngine {
   private sources: Map<string, AudioBufferSourceNode> = new Map();
   private buffers: Map<string, AudioBuffer> = new Map();
   private gainNodes: Map<string, GainNode> = new Map();
+  private mediaEl: HTMLAudioElement | null = null;
+  private mediaUrl: string | null = null;
+  private mediaStart = 0;
+  private mediaEnd = 0;
   private startedAt = 0;
   private pausedAt = 0;
   private playing = false;
   private rate = 1;
   private rangeRequest = 0;
 
-  private getCtx(): AudioContext {
-    if (!this.ctx) this.ctx = new AudioContext();
+  private getFreshCtx(): AudioContext {
+    if (!this.ctx || this.ctx.state === 'closed' || (this.ctx.state as string) === 'interrupted') {
+      try { this.ctx?.close(); } catch {}
+      this.ctx = new AudioContext();
+    }
     return this.ctx;
   }
 
+  private cleanupMedia() {
+    const el = this.mediaEl;
+    const url = this.mediaUrl;
+    this.mediaEl = null;
+    this.mediaUrl = null;
+    if (el) {
+      el.onended = null;
+      el.onerror = null;
+      try { el.pause(); } catch {}
+      try {
+        el.removeAttribute('src');
+        el.load();
+      } catch {}
+    }
+    if (url) {
+      try { URL.revokeObjectURL(url); } catch {}
+    }
+  }
+
+  private encodeBufferSliceToWav(buffer: AudioBuffer, startSec: number, endSec: number): ArrayBuffer {
+    const sr = buffer.sampleRate || 44100;
+    const startSample = Math.max(0, Math.min(buffer.length, Math.floor(startSec * sr)));
+    const endSample = Math.max(startSample, Math.min(buffer.length, Math.ceil(endSec * sr)));
+    const frameCount = Math.max(1, endSample - startSample);
+    const numChannels = Math.max(1, Math.min(2, buffer.numberOfChannels || 1));
+    const channels = Array.from({ length: numChannels }, (_, c) => buffer.getChannelData(c));
+    const dataBytes = frameCount * numChannels * 2;
+    const bytes = new Uint8Array(44 + dataBytes);
+    const view = new DataView(bytes.buffer);
+    const tag = (offset: number, text: string) => {
+      for (let i = 0; i < text.length; i++) view.setUint8(offset + i, text.charCodeAt(i));
+    };
+    tag(0, 'RIFF');
+    view.setUint32(4, 36 + dataBytes, true);
+    tag(8, 'WAVE');
+    tag(12, 'fmt ');
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true);
+    view.setUint16(22, numChannels, true);
+    view.setUint32(24, sr, true);
+    view.setUint32(28, sr * numChannels * 2, true);
+    view.setUint16(32, numChannels * 2, true);
+    view.setUint16(34, 16, true);
+    tag(36, 'data');
+    view.setUint32(40, dataBytes, true);
+
+    let offset = 44;
+    for (let i = 0; i < frameCount; i++) {
+      const sampleIdx = startSample + i;
+      for (let c = 0; c < numChannels; c++) {
+        const s = sampleIdx < buffer.length ? Math.max(-1, Math.min(1, channels[c][sampleIdx] || 0)) : 0;
+        view.setInt16(offset, Math.round(s * (s < 0 ? 32768 : 32767)), true);
+        offset += 2;
+      }
+    }
+    return bytes.buffer;
+  }
+
   async loadAudio(id: string, arrayBuffer: ArrayBuffer): Promise<number> {
-    const ctx = this.getCtx();
+    const ctx = this.getFreshCtx();
     const audioBuffer = await ctx.decodeAudioData(arrayBuffer);
     this.buffers.set(id, audioBuffer);
     return audioBuffer.duration;
@@ -23,7 +88,8 @@ export class AudioEngine {
 
   async play(tracks: Array<{ id: string; startTime: number; volume: number; muted: boolean }>) {
     if (this.playing) return;
-    const ctx = this.getCtx();
+    this.cleanupMedia();
+    const ctx = this.getFreshCtx();
     await ctx.resume();
     const offset = this.pausedAt;
 
@@ -54,8 +120,10 @@ export class AudioEngine {
 
   pause() {
     ++this.rangeRequest;
+    const current = this.getCurrentTime();
+    this.cleanupMedia();
     if (!this.playing) return;
-    this.pausedAt = this.getCurrentTime();
+    this.pausedAt = current;
     this.playing = false;
     this.sources.forEach(s => { try { s.stop(0); } catch {} });
     this.sources.forEach(s => s.disconnect());
@@ -77,13 +145,35 @@ export class AudioEngine {
   }
 
   getCurrentTime(): number {
-    if (!this.ctx) return 0;
+    if (this.playing && this.mediaEl) {
+      return Math.min(this.mediaEnd, this.mediaStart + (this.mediaEl.currentTime || 0));
+    }
+    if (!this.ctx) return this.pausedAt;
     if (!this.playing) return this.pausedAt;
     return this.pausedAt + (this.ctx.currentTime - this.startedAt) * this.rate;
   }
 
   isPlaying(): boolean {
     return this.playing;
+  }
+
+  setActiveRangeRate(rate: number) {
+    const next = Math.max(0.5, Math.min(2, rate));
+    if (this.playing && this.mediaEl) {
+      this.rate = next;
+      this.mediaEl.playbackRate = next;
+      return;
+    }
+    if (this.playing && this.ctx) {
+      this.pausedAt = this.getCurrentTime();
+      this.startedAt = this.ctx.currentTime;
+      this.rate = next;
+      this.sources.forEach((s) => {
+        s.playbackRate.value = next;
+      });
+      return;
+    }
+    this.rate = next;
   }
 
   async setPlaybackRate(rate: number, tracks: Array<{ id: string; startTime: number; volume: number; muted: boolean }>) {
@@ -168,16 +258,110 @@ export class AudioEngine {
     return bytes;
   }
 
-  async playRange(id:string,start:number,end:number,rate=1,onEnded?:()=>void) {
-    const buffer=this.buffers.get(id);if(!buffer)throw new Error('音频尚未加载。');
-    this.stop();const request=++this.rangeRequest;const ctx=this.getCtx();await ctx.resume();
-    if(request!==this.rangeRequest)return false;
-    start=Math.max(0,start);end=Math.min(buffer.duration,end);if(end<=start)return false;
-    this.rate=rate;this.pausedAt=start;this.startedAt=ctx.currentTime;this.playing=true;
-    const source=ctx.createBufferSource();source.buffer=buffer;source.playbackRate.value=rate;source.connect(ctx.destination);
-    this.sources.set(id,source);
-    source.onended=()=>{if(this.sources.get(id)===source && this.playing){this.pausedAt=end;this.playing=false;this.sources.delete(id);source.disconnect();onEnded?.();}};
-    source.start(0,start,end-start);
+  async playRange(id: string, start: number, end: number, rate = 1, onEnded?: () => void): Promise<boolean> {
+    const buffer = this.buffers.get(id);
+    if (!buffer) throw new Error('音频尚未加载。');
+    this.stop();
+    const request = ++this.rangeRequest;
+    start = Math.max(0, start);
+    end = Math.min(buffer.duration, end);
+    if (end <= start) return false;
+
+    const clampedRate = Math.max(0.5, Math.min(2, rate));
+    if (
+      end - start <= 120 &&
+      typeof Audio !== 'undefined' &&
+      typeof URL !== 'undefined' &&
+      typeof URL.createObjectURL === 'function'
+    ) {
+      let endedDuringStart = false;
+      try {
+        const wavBuf = this.encodeBufferSliceToWav(buffer, start, end);
+        const blobUrl = URL.createObjectURL(new Blob([wavBuf], { type: 'audio/wav' }));
+        if (request !== this.rangeRequest) {
+          URL.revokeObjectURL(blobUrl);
+          return false;
+        }
+        const audio = new Audio(blobUrl);
+        audio.preload = 'auto';
+        audio.volume = 1;
+        audio.muted = false;
+        audio.playbackRate = clampedRate;
+        const pitchAudio = audio as HTMLAudioElement & {
+          preservesPitch?: boolean;
+          webkitPreservesPitch?: boolean;
+        };
+        pitchAudio.preservesPitch = true;
+        pitchAudio.webkitPreservesPitch = true;
+
+        this.mediaEl = audio;
+        this.mediaUrl = blobUrl;
+        this.mediaStart = start;
+        this.mediaEnd = end;
+        this.rate = clampedRate;
+        this.pausedAt = start;
+
+        audio.onended = () => {
+          if (this.mediaEl !== audio) return;
+          endedDuringStart = true;
+          this.pausedAt = end;
+          this.playing = false;
+          this.cleanupMedia();
+          onEnded?.();
+        };
+        audio.onerror = () => {
+          if (this.mediaEl !== audio) return;
+          this.playing = false;
+          this.cleanupMedia();
+        };
+
+        await audio.play();
+        if (request !== this.rangeRequest) {
+          this.cleanupMedia();
+          return false;
+        }
+        if (endedDuringStart) {
+          return false;
+        }
+        this.playing = true;
+        return true;
+      } catch (err) {
+        this.cleanupMedia();
+        if (err instanceof DOMException && err.name === 'NotAllowedError') {
+          return false;
+        }
+      }
+    }
+
+    let ctx = this.getFreshCtx();
+    await ctx.resume().catch(() => {});
+    if (ctx.state !== 'running') {
+      try { await ctx.close(); } catch {}
+      this.ctx = new AudioContext();
+      ctx = this.ctx;
+      await ctx.resume().catch(() => {});
+    }
+    if (ctx.state !== 'running' || request !== this.rangeRequest) return false;
+
+    this.rate = clampedRate;
+    this.pausedAt = start;
+    this.startedAt = ctx.currentTime;
+    this.playing = true;
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    source.playbackRate.value = clampedRate;
+    source.connect(ctx.destination);
+    this.sources.set(id, source);
+    source.onended = () => {
+      if (this.sources.get(id) === source && this.playing) {
+        this.pausedAt = end;
+        this.playing = false;
+        this.sources.delete(id);
+        source.disconnect();
+        onEnded?.();
+      }
+    };
+    source.start(0, start, end - start);
     return true;
   }
 
@@ -192,6 +376,7 @@ export class AudioEngine {
 
   dispose() {
     this.stop();
+    this.cleanupMedia();
     this.ctx?.close();
     this.ctx = null;
     this.buffers.clear();

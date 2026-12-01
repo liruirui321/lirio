@@ -49,6 +49,7 @@ import {
 
 const stamp = (t: number) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
 const gradedAnswer = (s: Sentence) => (s.submittedAnswer !== undefined ? s.submittedAnswer : s.answer);
+const DICT_RATES = [1, 0.75, 0.5, 1.25, 1.5] as const;
 
 export function Dictation({
   onBusy,
@@ -69,7 +70,14 @@ export function Dictation({
   const [language, setLanguage] = useState('en');
   const [playing, setPlaying] = useState(false);
   const [repeat, setRepeat] = useState(false);
-  const [rate, setRate] = useState(1);
+  const [rate, setRate] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem('aboboo-dict-rate'));
+      return DICT_RATES.includes(saved as (typeof DICT_RATES)[number]) ? saved : 1;
+    } catch {
+      return 1;
+    }
+  });
   const [wrongOnly, setWrongOnly] = useState(false);
   const [inputStyle, setInputStyle] = useState<'sentence' | 'word'>(() => {
     try {
@@ -389,9 +397,9 @@ export function Dictation({
     resetFeedbackForRetry();
     stop();
     setError('');
-    await audioEngine.playRange(original.id, segStart, segEnd, rate);
+    const started = await audioEngine.playRange(original.id, segStart, segEnd, rate);
     setPosition(segStart);
-    setPlaying(true);
+    setPlaying(started);
     (inputRef.current ?? slotRefs.current[0])?.focus();
   };
 
@@ -403,20 +411,35 @@ export function Dictation({
     }
     const at = audioEngine.getCurrentTime();
     const offset = at >= segStart && at < segEnd - 0.05 ? at : segStart;
-    await audioEngine.playRange(original.id, offset, segEnd, rate);
-    setPlaying(true);
+    const started = await audioEngine.playRange(original.id, offset, segEnd, rate);
+    setPlaying(started);
     (inputRef.current ?? slotRefs.current[0])?.focus();
   };
 
-  const playSlow = async () => {
-    if (!sentence) return;
-    resetFeedbackForRetry();
-    stop();
-    setError('');
-    await audioEngine.playRange(original.id, segStart, segEnd, 0.75);
-    setPosition(segStart);
-    setPlaying(true);
-    (inputRef.current ?? slotRefs.current[0])?.focus();
+  const applyRate = async (nextRate: number, playIfStopped = false) => {
+    setRate(nextRate);
+    try {
+      localStorage.setItem('aboboo-dict-rate', String(nextRate));
+    } catch {}
+    if (audioEngine.isPlaying()) {
+      audioEngine.setActiveRangeRate(nextRate);
+      return;
+    }
+    if (playIfStopped && sentence && original) {
+      resetFeedbackForRetry();
+      stop();
+      setError('');
+      const started = await audioEngine.playRange(original.id, segStart, segEnd, nextRate);
+      setPosition(segStart);
+      setPlaying(started);
+      (inputRef.current ?? slotRefs.current[0])?.focus();
+    }
+  };
+
+  const cycleRate = () => {
+    const idx = DICT_RATES.indexOf(rate as (typeof DICT_RATES)[number]);
+    const nextRate = DICT_RATES[(idx + 1) % DICT_RATES.length];
+    return applyRate(nextRate, true);
   };
 
   const resegmentCurrent = () => {
@@ -650,7 +673,7 @@ export function Dictation({
     stop();
     audioEngine
       .playRange(original.id, Math.max(segStart, t), segEnd, rate)
-      .then(() => setPlaying(true))
+      .then((started) => setPlaying(started))
       .catch(failure);
   };
 
@@ -761,11 +784,10 @@ export function Dictation({
               倍速
               <CustomSelect
                 value={String(rate)}
-                options={[0.5, 0.75, 1, 1.25, 1.5].map((r) => ({ value: String(r), label: `${r}x` }))}
+                options={DICT_RATES.map((r) => ({ value: String(r), label: `${r}x` }))}
                 minWidth={95}
                 onChange={(v) => {
-                  stop();
-                  setRate(Number(v));
+                  void applyRate(Number(v), false).catch(failure);
                 }}
               />
             </label>
@@ -1372,12 +1394,12 @@ export function Dictation({
               </button>
               <button
                 type="button"
-                className="dict-slow-btn"
-                onClick={() => void playSlow().catch(failure)}
-                title="0.75× 慢速重听一遍（不改默认倍速）"
-                aria-label="慢速重听一遍"
+                className={`dict-slow-btn${rate !== 1 ? ' active' : ''}`}
+                onClick={() => void cycleRate().catch(failure)}
+                title={`切换倍速（当前 ${rate}×，点击循环 1× / 0.75× / 0.5× / 1.25× / 1.5×）`}
+                aria-label={`倍速 ${rate}×，点击切换`}
               >
-                0.75×
+                {rate}×
               </button>
               <button
                 className={`icon-btn${hint ? ' active' : ''}`}

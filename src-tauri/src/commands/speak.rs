@@ -804,6 +804,164 @@ fn extract_enclosure_url(item_xml: &str) -> Option<String> {
     }
 }
 
+fn normalize_proxy_url(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if trimmed.contains("://") {
+        Some(trimmed.to_string())
+    } else {
+        Some(format!("http://{trimmed}"))
+    }
+}
+
+fn detect_system_proxy() -> Option<String> {
+    for key in ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"] {
+        if let Ok(val) = std::env::var(key) {
+            if let Some(normalized) = normalize_proxy_url(&val) {
+                return Some(normalized);
+            }
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(out) = Command::new("scutil").arg("--proxy").output() {
+            if out.status.success() {
+                let text = String::from_utf8_lossy(&out.stdout);
+                let mut map: HashMap<String, String> = HashMap::new();
+                for line in text.lines() {
+                    if let Some((k, v)) = line.trim().split_once(" : ") {
+                        map.insert(k.trim().to_string(), v.trim().to_string());
+                    }
+                }
+                for (en_k, host_k, port_k) in [
+                    ("HTTPSEnable", "HTTPSProxy", "HTTPSPort"),
+                    ("HTTPEnable", "HTTPProxy", "HTTPPort"),
+                ] {
+                    if map.get(en_k).map(|s| s == "1").unwrap_or(false) {
+                        if let (Some(host), Some(port_str)) = (map.get(host_k), map.get(port_k)) {
+                            let host = host.trim();
+                            if !host.is_empty() {
+                                if let Ok(port) = port_str.trim().parse::<u16>() {
+                                    if port > 0 {
+                                        return Some(format!("http://{host}:{port}"));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        let mut cmd = Command::new("reg");
+        configure_hidden_cmd(&mut cmd);
+        cmd.args([
+            "query",
+            r"HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings",
+        ]);
+        if let Ok(out) = cmd.output() {
+            if out.status.success() {
+                let text = String::from_utf8_lossy(&out.stdout);
+                let mut enabled = false;
+                let mut server: Option<String> = None;
+                for line in text.lines() {
+                    let parts: Vec<&str> = line.split_whitespace().collect();
+                    if parts.len() >= 3 && parts[0].eq_ignore_ascii_case("ProxyEnable") {
+                        let val = parts.last().copied().unwrap_or("");
+                        enabled = val == "0x1" || val == "1";
+                    } else if parts.len() >= 3 && parts[0].eq_ignore_ascii_case("ProxyServer") {
+                        server = Some(parts[2..].join(" "));
+                    }
+                }
+                if enabled {
+                    if let Some(raw) = server {
+                        let chosen = raw
+                            .split(';')
+                            .find_map(|entry| {
+                                let e = entry.trim();
+                                if let Some(rest) = e.strip_prefix("https=").or_else(|| e.strip_prefix("http=")) {
+                                    normalize_proxy_url(rest)
+                                } else if !e.contains('=') {
+                                    normalize_proxy_url(e)
+                                } else {
+                                    None
+                                }
+                            });
+                        if chosen.is_some() {
+                            return chosen;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    None
+}
+
+fn build_podcast_agent(timeout_secs: u64, proxy_url: Option<&str>) -> ureq::Agent {
+    let mut builder = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(12))
+        .timeout_read(Duration::from_secs(timeout_secs))
+        .redirects(12);
+    if let Some(p) = proxy_url {
+        if let Ok(proxy) = ureq::Proxy::new(p) {
+            builder = builder.proxy(proxy);
+        }
+    }
+    builder.build()
+}
+
+fn podcast_http_get(
+    url: &str,
+    timeout_secs: u64,
+    proxy_url: Option<&str>,
+) -> Result<ureq::Response, ureq::Error> {
+    if proxy_url.is_some() {
+        match build_podcast_agent(timeout_secs, proxy_url)
+            .get(url)
+            .set("User-Agent", "Lirio/0.5 (Podcast Client)")
+            .call()
+        {
+            Ok(resp) => return Ok(resp),
+            Err(ureq::Error::Transport(_)) => {}
+            Err(err) => return Err(err),
+        }
+    }
+    build_podcast_agent(timeout_secs, None)
+        .get(url)
+        .set("User-Agent", "Lirio/0.5 (Podcast Client)")
+        .call()
+}
+
+fn read_rss_first_item_xml(resp: ureq::Response) -> Result<String, String> {
+    let mut reader = resp.into_reader().take(2 * 1024 * 1024);
+    let mut buf = Vec::with_capacity(64 * 1024);
+    let mut chunk = [0u8; 8192];
+    loop {
+        let n = reader
+            .read(&mut chunk)
+            .map_err(|e| format!("读取播客订阅内容失败：{e}"))?;
+        if n == 0 {
+            break;
+        }
+        buf.extend_from_slice(&chunk[..n]);
+        let probe = String::from_utf8_lossy(&buf);
+        if let Some(item_start) = probe.find("<item") {
+            if probe[item_start..].contains("</item>") {
+                return Ok(probe.into_owned());
+            }
+        }
+    }
+    Ok(String::from_utf8_lossy(&buf).into_owned())
+}
+
 #[tauri::command]
 pub async fn podcast_download_latest(
     app: tauri::AppHandle,
@@ -821,12 +979,10 @@ pub async fn podcast_download_latest(
     tauri::async_runtime::spawn_blocking(move || {
         fs::create_dir_all(&target_dir).map_err(|e| format!("无法创建播客目录：{e}"))?;
 
-        let xml = build_http_agent(20)
-            .get(&rss_url)
-            .call()
-            .map_err(|_| "无法访问该播客 RSS，请检查网络连接。".to_string())?
-            .into_string()
-            .map_err(|e| format!("读取播客订阅内容失败：{e}"))?;
+        let sys_proxy = detect_system_proxy();
+        let rss_resp = podcast_http_get(&rss_url, 25, sys_proxy.as_deref())
+            .map_err(|e| format!("无法访问该播客 RSS（{e}），请检查网络或系统代理设置。"))?;
+        let xml = read_rss_first_item_xml(rss_resp)?;
         let item_start = xml.find("<item").ok_or("订阅源中未找到音频节目")?;
         let item_xml = &xml[item_start..];
         let item_end = item_xml.find("</item>").unwrap_or(item_xml.len());
@@ -841,9 +997,7 @@ pub async fn podcast_download_latest(
             .collect();
         let dest = target_dir.join(format!("{safe_slug}-latest.mp3"));
 
-        let resp = build_http_agent(90)
-            .get(&audio_url)
-            .call()
+        let resp = podcast_http_get(&audio_url, 90, sys_proxy.as_deref())
             .map_err(|e| format!("下载播客音频失败：{e}"))?;
         let mut out_file = fs::File::create(&dest).map_err(|e| format!("创建播客文件失败：{e}"))?;
         if let Err(e) = std::io::copy(&mut resp.into_reader().take(200 * 1024 * 1024), &mut out_file) {
@@ -885,5 +1039,45 @@ pub fn open_mic_settings() -> Result<(), String> {
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         Err("请在系统「设置 → 应用权限 → 麦克风」中允许 Lirio 访问麦克风。".into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extracts_enclosure_and_title_from_rss_item() {
+        let item = r#"<item><title><![CDATA[6 Minute Grammar: Present Simple]]></title><enclosure url="https://open.live.bbc.co.uk/mediaselector/test.mp3?a=1&amp;b=2" length="1234" type="audio/mpeg"/></item>"#;
+        assert_eq!(
+            extract_tag_content(item, "title").as_deref(),
+            Some("6 Minute Grammar: Present Simple")
+        );
+        assert_eq!(
+            extract_enclosure_url(item).as_deref(),
+            Some("https://open.live.bbc.co.uk/mediaselector/test.mp3?a=1&b=2")
+        );
+    }
+
+    #[test]
+    #[ignore = "live network check against BBC RSS + system proxy"]
+    fn live_bbc_podcast_rss_uses_system_proxy() {
+        let proxy = detect_system_proxy();
+        assert!(proxy.is_some(), "expected system proxy to be detected");
+        let resp = podcast_http_get(
+            "https://podcasts.files.bbci.co.uk/p02pc9s1.rss",
+            25,
+            proxy.as_deref(),
+        )
+        .expect("BBC 6 Minute Grammar RSS request failed");
+        let xml = read_rss_first_item_xml(resp).expect("failed reading first RSS item");
+        let item_start = xml.find("<item").expect("missing <item>");
+        let item_xml = &xml[item_start..];
+        let item_end = item_xml.find("</item>").expect("missing </item>");
+        let first_item = &item_xml[..item_end];
+        let title = extract_tag_content(first_item, "title").expect("missing title");
+        let enc = extract_enclosure_url(first_item).expect("missing enclosure url");
+        assert!(!title.is_empty());
+        assert!(enc.starts_with("http"));
     }
 }
