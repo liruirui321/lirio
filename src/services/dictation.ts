@@ -4,13 +4,93 @@ export interface Edit { kind: 'correct'|'missing'|'extra'|'wrong'|'placeholder';
 export function words(text:string):string[] { return text.normalize('NFKC').replace(/[’‘]/g,"'").toLowerCase().match(/[\p{L}\p{N}]+(?:'[\p{L}\p{N}]+)*/gu)||[]; }
 const small:Record<string,number>=Object.fromEntries('zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen'.split(' ').map((w,i)=>[w,i]));
 const tens:Record<string,number>={twenty:20,thirty:30,forty:40,fifty:50,sixty:60,seventy:70,eighty:80,ninety:90};
-interface Token {text:string;key:string}
+const unitOrdinals:Record<string,[number,string]>={
+  first:[1,'1st'],second:[2,'2nd'],third:[3,'3rd'],fourth:[4,'4th'],fifth:[5,'5th'],
+  sixth:[6,'6th'],seventh:[7,'7th'],eighth:[8,'8th'],ninth:[9,'9th'],
+};
+const standaloneOrdinals:Record<string,string>={
+  ...Object.fromEntries(Object.entries(unitOrdinals).map(([k,[,v]])=>[k,v])),
+  tenth:'10th',eleventh:'11th',twelfth:'12th',thirteenth:'13th',fourteenth:'14th',
+  fifteenth:'15th',sixteenth:'16th',seventeenth:'17th',eighteenth:'18th',nineteenth:'19th',
+  twentieth:'20th',thirtieth:'30th',fortieth:'40th',fiftieth:'50th',
+  sixtieth:'60th',seventieth:'70th',eightieth:'80th',ninetieth:'90th',hundredth:'100th',
+};
+const CONTRACTIONS:Record<string,string[][]>={
+  "i'm":[['i','am']],
+  "you're":[['you','are']],
+  "we're":[['we','are']],
+  "they're":[['they','are']],
+  "he's":[['he','is'],['he','has']],
+  "she's":[['she','is'],['she','has']],
+  "it's":[['it','is'],['it','has']],
+  "that's":[['that','is'],['that','has']],
+  "there's":[['there','is'],['there','has']],
+  "what's":[['what','is'],['what','has']],
+  "who's":[['who','is'],['who','has']],
+  "here's":[['here','is']],
+  "where's":[['where','is']],
+  "when's":[['when','is']],
+  "how's":[['how','is']],
+  "let's":[['let','us']],
+  "i've":[['i','have']],
+  "you've":[['you','have']],
+  "we've":[['we','have']],
+  "they've":[['they','have']],
+  "i'll":[['i','will']],
+  "you'll":[['you','will']],
+  "he'll":[['he','will']],
+  "she'll":[['she','will']],
+  "it'll":[['it','will']],
+  "we'll":[['we','will']],
+  "they'll":[['they','will']],
+  "that'll":[['that','will']],
+  "there'll":[['there','will']],
+  "i'd":[['i','would'],['i','had']],
+  "you'd":[['you','would'],['you','had']],
+  "he'd":[['he','would'],['he','had']],
+  "she'd":[['she','would'],['she','had']],
+  "we'd":[['we','would'],['we','had']],
+  "they'd":[['they','would'],['they','had']],
+  "don't":[['do','not']],
+  "doesn't":[['does','not']],
+  "didn't":[['did','not']],
+  "can't":[['can','not']],
+  cannot:[['can','not']],
+  "couldn't":[['could','not']],
+  "won't":[['will','not']],
+  "wouldn't":[['would','not']],
+  "shouldn't":[['should','not']],
+  "shan't":[['shall','not']],
+  "isn't":[['is','not']],
+  "aren't":[['are','not']],
+  "wasn't":[['was','not']],
+  "weren't":[['were','not']],
+  "haven't":[['have','not']],
+  "hasn't":[['has','not']],
+  "hadn't":[['had','not']],
+  "mustn't":[['must','not']],
+  "needn't":[['need','not']],
+};
+interface Token {text:string;key:string;rawDigits?:string}
 function tokens(text:string):Token[]{
  const raw=text.normalize('NFKC').replace(/[’‘]/g,"'").match(/\d+(?:,\d{3})*(?:\.\d+)?(?![\p{L}\p{N}])|[\p{L}\p{N}]+(?:'[\p{L}\p{N}]+)*/gu)||[];
  const result:Token[]=[];
  for(let i=0;i<raw.length;){
   const w=raw[i].toLowerCase();
-  if(/^\d+(?:,\d{3})*(?:\.\d+)?$/.test(w)){result.push({text:raw[i],key:String(Number(w.replace(/,/g,'')))});i++;continue;}
+  const ordMatch=w.match(/^(\d+)(st|nd|rd|th)$/);
+  if(ordMatch){result.push({text:raw[i],key:`${Number(ordMatch[1])}${ordMatch[2]}`});i++;continue;}
+  if(w in standaloneOrdinals){result.push({text:raw[i],key:standaloneOrdinals[w]});i++;continue;}
+  if(w in tens&&raw[i+1]?.toLowerCase() in unitOrdinals){
+   const [uVal,uOrd]=unitOrdinals[raw[i+1].toLowerCase()];
+   const ordSuffix=uOrd.replace(/^\d+/,'');
+   result.push({text:raw.slice(i,i+2).join(' '),key:`${tens[w]+uVal}${ordSuffix}`});
+   i+=2;continue;
+  }
+  if(/^\d+(?:,\d{3})*(?:\.\d+)?$/.test(w)){
+   const cleaned=w.replace(/,/g,'');
+   result.push({text:raw[i],key:String(Number(cleaned)),rawDigits:/^\d+$/.test(cleaned)?cleaned:undefined});
+   i++;continue;
+  }
   if(w in small||w in tens){
    const group=(at:number):{value:number;end:number}|null=>{
     const word=raw[at]?.toLowerCase();if(!(word in small||word in tens))return null;
@@ -23,19 +103,43 @@ function tokens(text:string):Token[]{
     return {value,end};
    };
    let {value,end}=group(i)!;
+   if(raw[end]?.toLowerCase()==='million'){
+    value*=1_000_000;end++;let at=end;if(raw[at]?.toLowerCase()==='and')at++;
+    const remainder=group(at);if(remainder){value+=remainder.value;end=remainder.end;}
+   }
    if(raw[end]?.toLowerCase()==='thousand'){
     value*=1000;end++;let at=end;if(raw[at]?.toLowerCase()==='and')at++;
     const remainder=group(at);if(remainder){value+=remainder.value;end=remainder.end;}
    }
    let key=String(value);
+   let hasPoint=false;
    if(raw[end]?.toLowerCase()==='point'&&small[raw[end+1]?.toLowerCase()]>=0&&small[raw[end+1]?.toLowerCase()]<10){
-    end++;let fraction='';while(small[raw[end]?.toLowerCase()]>=0&&small[raw[end]?.toLowerCase()]<10)fraction+=small[raw[end++].toLowerCase()];key=String(Number(key+'.'+fraction));
+    hasPoint=true;end++;let fraction='';while(small[raw[end]?.toLowerCase()]>=0&&small[raw[end]?.toLowerCase()]<10)fraction+=small[raw[end++].toLowerCase()];key=String(Number(key+'.'+fraction));
    }
-   result.push({text:raw.slice(i,end).join(' '),key});i=end;continue;
+   result.push({text:raw.slice(i,end).join(' '),key,rawDigits:!hasPoint&&Number.isInteger(value)?String(value):undefined});
+   i=end;continue;
   }
   result.push({text:raw[i],key:w});i++;
  }
  return result;
+}
+function spanDigitSequence(toks:Token[]):string|null{
+ if(!toks.length||!toks.some(t=>t.rawDigits!==undefined))return null;
+ let out='';
+ for(let idx=0;idx<toks.length;idx++){
+  const tok=toks[idx];
+  if(tok.rawDigits!==undefined){out+=tok.rawDigits;continue;}
+  if(toks.length>=2&&(tok.key==='oh'||tok.key==='o')){out+='0';continue;}
+  if(tok.key==='double'||tok.key==='triple'){
+   const rep=tok.key==='double'?2:3;
+   const next=toks[idx+1];
+   if(next?.rawDigits?.length===1){out+=next.rawDigits.repeat(rep);idx++;continue;}
+   if(next&&(next.key==='oh'||next.key==='o')){out+='0'.repeat(rep);idx++;continue;}
+   return null;
+  }
+  return null;
+ }
+ return out;
 }
 const initialWords=new Set('The A An I We You He She It They This That These Those My Our Your His Her Their And But So Well Yes No Oh Now Please First Next Finally There Here What How When Where Why'.split(' '));
 function placeholderSpan(a:Token[],start:number,end:number){
@@ -47,8 +151,34 @@ export function grade(expected:string,actual:string) {
  const a=tokens(expected),b=tokens(actual),d=Array.from({length:a.length+1},()=>Array(b.length+1).fill(Infinity));
  const back=Array.from({length:a.length+1},()=>Array<{i:number;j:number;edit:Edit}|undefined>(b.length+1));d[0][0]=0;
  const put=(i:number,j:number,cost:number,pi:number,pj:number,edit:Edit)=>{if(cost<d[i][j]){d[i][j]=cost;back[i][j]={i:pi,j:pj,edit};}};
+ const mayEndNum=(t:Token)=>t.rawDigits!==undefined||t.key==='oh'||t.key==='o';
  for(let i=0;i<=a.length;i++)for(let j=0;j<=b.length;j++){
-  if(i&&j)put(i,j,d[i-1][j-1]+Number(a[i-1].key!==b[j-1].key),i-1,j-1,{kind:a[i-1].key===b[j-1].key?'correct':'wrong',expected:a[i-1].text.toLowerCase(),actual:b[j-1].text.toLowerCase(),expectedIndex:i-1,expectedEnd:i});
+  if(i&&j){
+   const same=a[i-1].key===b[j-1].key||(a[i-1].key==="can't"&&b[j-1].key==='cannot')||(a[i-1].key==='cannot'&&b[j-1].key==="can't");
+   put(i,j,d[i-1][j-1]+Number(!same),i-1,j-1,{kind:same?'correct':'wrong',expected:a[i-1].text.toLowerCase(),actual:b[j-1].text.toLowerCase(),expectedIndex:i-1,expectedEnd:i});
+  }
+  if(i>=2&&j>=1){
+   const exps=CONTRACTIONS[b[j-1].key];
+   if(exps?.some(([w1,w2])=>a[i-2].key===w1&&a[i-1].key===w2)){
+    put(i,j,d[i-2][j-1],i-2,j-1,{kind:'correct',expected:a.slice(i-2,i).map(t=>t.text.toLowerCase()).join(' '),actual:b[j-1].text.toLowerCase(),expectedIndex:i-2,expectedEnd:i});
+   }
+  }
+  if(i>=1&&j>=2){
+   const exps=CONTRACTIONS[a[i-1].key];
+   if(exps?.some(([w1,w2])=>b[j-2].key===w1&&b[j-1].key===w2)){
+    put(i,j,d[i-1][j-2],i-1,j-2,{kind:'correct',expected:a[i-1].text.toLowerCase(),actual:b.slice(j-2,j).map(t=>t.text.toLowerCase()).join(' '),expectedIndex:i-1,expectedEnd:i});
+   }
+  }
+  if(i&&j&&mayEndNum(a[i-1])&&mayEndNum(b[j-1])){
+   const maxLa=Math.min(i,8),maxLb=Math.min(j,8);
+   for(let la=1;la<=maxLa;la++)for(let lb=1;lb<=maxLb;lb++){
+    if(la===1&&lb===1)continue;
+    const da=spanDigitSequence(a.slice(i-la,i)),db=spanDigitSequence(b.slice(j-lb,j));
+    if(da!==null&&db!==null&&da===db){
+     put(i,j,d[i-la][j-lb],i-la,j-lb,{kind:'correct',expected:a.slice(i-la,i).map(t=>t.text.toLowerCase()).join(' '),actual:b.slice(j-lb,j).map(t=>t.text.toLowerCase()).join(' '),expectedIndex:i-la,expectedEnd:i});
+    }
+   }
+  }
   if(i)put(i,j,d[i-1][j]+1,i-1,j,{kind:'missing',expected:a[i-1].text.toLowerCase(),expectedIndex:i-1,expectedEnd:i});
   if(j)put(i,j,d[i][j-1]+1,i,j-1,{kind:'extra',actual:b[j-1].text.toLowerCase(),expectedIndex:i,expectedEnd:i});
   if(j&&b[j-1].key==='noun')for(let k=1;k<=Math.min(i,6);k++)if(placeholderSpan(a,i-k,i))put(i,j,d[i-k][j-1]+k*.01,i-k,j-1,{kind:'placeholder',expected:a.slice(i-k,i).map(t=>t.text).join(' '),actual:'noun',expectedIndex:i-k,expectedEnd:i});
