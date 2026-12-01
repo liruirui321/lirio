@@ -1,7 +1,7 @@
 {
   "appName": "Lirio",
-  "latestVersion": "0.5.3",
-  "releaseDate": "2026-11-27",
+  "latestVersion": "0.5.4",
+  "releaseDate": "2026-12-01",
   "releaseBaseUrl": "https://lirio.deltae.tech/releases",
   "githubUrl": "https://github.com/liruirui321/lirio",
   "releasesUrl": "https://github.com/liruirui321/lirio/releases",
@@ -14,9 +14,9 @@
       "format": ".dmg",
       "sizeApprox": "约 135 MB",
       "sizeNote": "内置开源 Kokoro 语音模型",
-      "version": "0.5.3",
-      "filename": "Lirio-0.5.3-macos.dmg",
-      "downloadUrl": "https://lirio.deltae.tech/releases/Lirio-0.5.3-macos.dmg",
+      "version": "0.5.4",
+      "filename": "Lirio-0.5.4-macos.dmg",
+      "downloadUrl": "https://lirio.deltae.tech/releases/Lirio-0.5.4-macos.dmg",
       "autoUpdate": true
     },
     "windows": {
@@ -26,9 +26,9 @@
       "format": ".exe",
       "sizeApprox": "约 125 MB",
       "sizeNote": "内置开源 Kokoro 语音模型",
-      "version": "0.5.3",
-      "filename": "Lirio-0.5.3-windows-x64-setup.exe",
-      "downloadUrl": "https://lirio.deltae.tech/releases/Lirio-0.5.3-windows-x64-setup.exe",
+      "version": "0.5.4",
+      "filename": "Lirio-0.5.4-windows-x64-setup.exe",
+      "downloadUrl": "https://lirio.deltae.tech/releases/Lirio-0.5.4-windows-x64-setup.exe",
       "autoUpdate": true
     },
     "android": {
@@ -38,9 +38,9 @@
       "format": ".apk",
       "sizeApprox": "约 120 MB",
       "sizeNote": "内置开源 Kokoro 语音模型",
-      "version": "0.5.3",
-      "filename": "Lirio-0.5.3-android.apk",
-      "downloadUrl": "https://lirio.deltae.tech/releases/Lirio-0.5.3-android.apk",
+      "version": "0.5.4",
+      "filename": "Lirio-0.5.4-android.apk",
+      "downloadUrl": "https://lirio.deltae.tech/releases/Lirio-0.5.4-android.apk",
       "autoUpdate": true
     },
     "ios": {
@@ -50,13 +50,20 @@
       "format": "敬请期待",
       "statusNote": "敬请期待",
       "comingSoon": true,
-      "version": "0.5.3",
+      "version": "0.5.4",
       "filename": "",
       "downloadUrl": "",
       "autoUpdate": false
     }
   },
   "history": [
+    {
+      "version": "0.5.4",
+      "date": "2026-12-01",
+      "highlights": [
+        "接入原生 Silero VAD v5、全应用图标化与按钮往返修复、播客系统代理直连、听写原生音频播放与5档倍速切换、数字逐位念法与缩写判分"
+      ]
+    },
     {
       "version": "0.5.3",
       "date": "2026-11-27",

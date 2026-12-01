@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v0.5.3 or v0.5.3-win-android)'
+        description: 'Release tag (e.g. v0.5.4 or v0.5.4-win-android)'
         required: true
-        default: 'v0.5.3'
+        default: 'v0.5.4'
 
 permissions:
   contents: write
@@ -38,9 +38,9 @@ jobs:
         run: |
           VER=$(node -p "require('./package.json').version")
           if [ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
-            npx tauri build --target universal-apple-darwin --config '{"bundle":{"resources":["resources/tts/*"],"createUpdaterArtifacts":true}}'
+            npx tauri build --target universal-apple-darwin --config '{"bundle":{"resources":["resources/tts/*","resources/vad/*"],"createUpdaterArtifacts":true}}'
           else
-            npx tauri build --target universal-apple-darwin --config '{"bundle":{"resources":["resources/tts/*"]}}'
+            npx tauri build --target universal-apple-darwin --config '{"bundle":{"resources":["resources/tts/*","resources/vad/*"]}}'
           fi
           mkdir -p out
           cp target/universal-apple-darwin/release/bundle/dmg/*.dmg "out/Lirio-${VER}-macos.dmg" || true
@@ -77,11 +77,11 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           $VER = node -p "require('./package.json').version"
-          $cfg = '{"bundle":{"resources":["resources/tts/*"],"createUpdaterArtifacts":true}}'
+          $cfg = '{"bundle":{"resources":["resources/tts/*","resources/vad/*"],"createUpdaterArtifacts":true}}'
           if ($env:TAURI_SIGNING_PRIVATE_KEY) {
             npx tauri build --bundles nsis --config $cfg
           } else {
-            npx tauri build --bundles nsis --config '{"bundle":{"resources":["resources/tts/*"]}}'
+            npx tauri build --bundles nsis --config '{"bundle":{"resources":["resources/tts/*","resources/vad/*"]}}'
           }
           New-Item -ItemType Directory -Force -Path out | Out-Null
           Write-Host "=== Built NSIS files ==="
@@ -142,7 +142,7 @@ jobs:
         run: |
           set -euo pipefail
           VER=$(node -p "require('./package.json').version")
-          node -e "const fs=require('fs'),p='src-tauri/tauri.conf.json',c=JSON.parse(fs.readFileSync(p,'utf8'));c.bundle=c.bundle||{};c.bundle.resources=['resources/tts/*'];c.bundle.createUpdaterArtifacts=false;fs.writeFileSync(p,JSON.stringify(c,null,2));"
+          node -e "const fs=require('fs'),p='src-tauri/tauri.conf.json',c=JSON.parse(fs.readFileSync(p,'utf8'));c.bundle=c.bundle||{};c.bundle.resources=['resources/tts/*','resources/vad/*'];c.bundle.createUpdaterArtifacts=false;fs.writeFileSync(p,JSON.stringify(c,null,2));"
           npx tauri android init
           node scripts/patch-android-mic.mjs
           npx tauri android build --apk --target aarch64
