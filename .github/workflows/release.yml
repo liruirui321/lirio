@@ -79,6 +79,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           $VER = node -p "require('./package.json').version"
+          Remove-Item -Force -ErrorAction SilentlyContinue src-tauri/src/bin/prepare-material.rs
           $cfg = '{"bundle":{"resources":["resources/tts/*","resources/vad/*"],"createUpdaterArtifacts":true}}'
           if ($env:TAURI_SIGNING_PRIVATE_KEY) {
             npx tauri build --bundles nsis --config $cfg
