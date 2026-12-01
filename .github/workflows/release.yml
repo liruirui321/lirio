@@ -54,7 +54,7 @@ jobs:
           path: out/*
 
   windows:
-    if: ${{ endsWith(inputs.tag || '', '-win-android') || !endsWith(inputs.tag || '', '-android') }}
+    if: ${{ !endsWith(inputs.tag || '', '-android') && !endsWith(inputs.tag || '', '-macos') }}
     runs-on: windows-latest
     env:
       VITE_LIRIO_SERVER_URL: ${{ secrets.VITE_LIRIO_SERVER_URL }}
@@ -103,7 +103,7 @@ jobs:
           path: out/*
 
   android:
-    if: ${{ !endsWith(inputs.tag || '', '-win') }}
+    if: ${{ !endsWith(inputs.tag || '', '-win') && !endsWith(inputs.tag || '', '-macos') }}
     runs-on: ubuntu-latest
     env:
       VITE_LIRIO_SERVER_URL: ${{ secrets.VITE_LIRIO_SERVER_URL }}
@@ -173,7 +173,7 @@ jobs:
           path: out/*
 
   ios:
-    if: ${{ !endsWith(inputs.tag || '', '-win-android') && !endsWith(inputs.tag || '', '-android') && !endsWith(inputs.tag || '', '-win') }}
+    if: ${{ !endsWith(inputs.tag || '', '-win-android') && !endsWith(inputs.tag || '', '-android') && !endsWith(inputs.tag || '', '-win') && !endsWith(inputs.tag || '', '-macos') }}
     runs-on: macos-latest
     env:
       VITE_LIRIO_SERVER_URL: ${{ secrets.VITE_LIRIO_SERVER_URL }}
@@ -216,7 +216,13 @@ jobs:
         with:
           path: release-assets
           merge-multiple: true
+      - name: Resolve target release tag
+        id: meta
+        run: |
+          RAW="${{ inputs.tag || github.ref_name }}"
+          echo "tag=${RAW%-macos}" >> "$GITHUB_OUTPUT"
       - name: Generate merged latest.json for desktop auto-updater
+        if: ${{ !endsWith(inputs.tag || '', '-macos') }}
         run: |
           node - <<'EOF'
           const fs = require('node:fs');
@@ -243,6 +249,6 @@ jobs:
       - uses: softprops/action-gh-release@v2
         if: ${{ !endsWith(inputs.tag || '', '-win-android') }}
         with:
-          tag_name: ${{ inputs.tag || github.ref_name }}
+          tag_name: ${{ steps.meta.outputs.tag }}
           files: release-assets/*
           generate_release_notes: true

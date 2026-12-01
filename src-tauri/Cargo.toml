@@ -3,6 +3,7 @@ name = "aboboo"
 version = "0.5.4"
 edition = "2021"
 default-run = "aboboo"
+autobins = false
 
 [lib]
 name = "aboboo_lib"
