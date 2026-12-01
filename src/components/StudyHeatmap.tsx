@@ -31,6 +31,7 @@ export function StudyHeatmap({
     return { year: now.getFullYear(), monthIndex: now.getMonth() };
   });
   const [selectedKey, setSelectedKey] = useState<string | null>(() => formatLocalDateKey());
+  const [hoveredKey, setHoveredKey] = useState<string | null>(null);
 
   useEffect(() => {
     setStudyState(loadStudyTimeState());
@@ -60,6 +61,11 @@ export function StudyHeatmap({
     if (lastStudied) return lastStudied;
     return [...grid.days].reverse().find((d) => !d.isFuture) ?? grid.days[grid.days.length - 1];
   }, [grid.days, selectedKey]);
+
+  const displayCell: CalendarDayCell | null = useMemo(
+    () => (hoveredKey ? grid.days.find((d) => d.dateKey === hoveredKey) : null) ?? selectedCell,
+    [grid.days, hoveredKey, selectedCell],
+  );
 
   const shiftMonth = (delta: number) => {
     const nextDate = new Date(viewMonth.year, viewMonth.monthIndex + delta, 1);
@@ -140,28 +146,31 @@ export function StudyHeatmap({
           <button
             type="button"
             className={`study-mod-chip${filter === 'listening' ? ' active' : ''}`}
-            title="点击筛选精听学时；双击跳转听力"
+            title="双击跳转听力"
             onClick={() => toggleFilter('listening')}
             onDoubleClick={() => onJumpModule?.('listening')}
           >
+            <i className="study-chip-dot listening" aria-hidden="true" />
             精听
           </button>
           <button
             type="button"
             className={`study-mod-chip${filter === 'words' ? ' active' : ''}`}
-            title="点击筛选单词听写学时；双击跳转单词"
+            title="双击跳转单词"
             onClick={() => toggleFilter('words')}
             onDoubleClick={() => onJumpModule?.('words')}
           >
+            <i className="study-chip-dot words" aria-hidden="true" />
             单词
           </button>
           <button
             type="button"
             className={`study-mod-chip${filter === 'speak' ? ' active' : ''}`}
-            title="点击筛选口语对话学时；双击跳转对话"
+            title="双击跳转对话"
             onClick={() => toggleFilter('speak')}
             onDoubleClick={() => onJumpModule?.('speak')}
           >
+            <i className="study-chip-dot speak" aria-hidden="true" />
             口语
           </button>
         </div>
@@ -173,7 +182,11 @@ export function StudyHeatmap({
         ))}
       </div>
 
-      <div className="study-cal-grid" data-mod={filter}>
+      <div
+        className="study-cal-grid"
+        data-mod={filter}
+        onMouseLeave={() => setHoveredKey(null)}
+      >
         {Array.from({ length: grid.leadingBlanks }).map((_, i) => (
           <span key={`blank-${i}`} className="study-cal-blank" aria-hidden="true" />
         ))}
@@ -191,25 +204,43 @@ export function StudyHeatmap({
               type="button"
               disabled={cell.isFuture}
               className={`study-cal-cell lv-${cell.level} ${stateClass}${cell.isToday ? ' today' : ''}${isSelected ? ' selected' : ''}`}
-              title={`${cell.dateKey} (${cell.weekdayLabel}) · 共 ${formatStudyDuration(cell.totalSec)}（精听 ${formatStudyDuration(cell.listeningSec)} · 单词 ${formatStudyDuration(cell.wordsSec)} · 口语 ${formatStudyDuration(cell.speakSec)}）`}
               aria-label={`${cell.dateKey} ${cell.weekdayLabel} ${cell.activeSec > 0 ? `学习 ${formatStudyDuration(cell.activeSec)}` : '未学习'}`}
               aria-pressed={isSelected}
+              onMouseEnter={() => {
+                if (!cell.isFuture) setHoveredKey(cell.dateKey);
+              }}
               onClick={() => setSelectedKey(cell.dateKey)}
             >
               <span className="study-cal-cell-top">
-                <span className="study-cal-day">{cell.day}</span>
-                {cell.isToday && <span className="study-cal-today-tag">今</span>}
-              </span>
-              <span className="study-cal-dur">
-                {compactDur || (!cell.isFuture ? <span className="study-cal-none">·</span> : null)}
-              </span>
-              {filter === 'all' && cell.totalSec > 0 && (
-                <span className="study-cal-dots" aria-hidden="true">
-                  {cell.listeningSec > 0 && <i className="listening" />}
-                  {cell.wordsSec > 0 && <i className="words" />}
-                  {cell.speakSec > 0 && <i className="speak" />}
+                <span className="study-cal-day-wrap">
+                  <span className="study-cal-day">{cell.day}</span>
+                  {cell.isToday && <span className="study-cal-today-tag">今</span>}
                 </span>
-              )}
+                {compactDur && <span className="study-cal-dur">{compactDur}</span>}
+              </span>
+              <span className="study-cal-bar-slot" aria-hidden="true">
+                {cell.activeSec > 0 ? (
+                  <span className={`study-cal-blocks lv-${cell.level}`}>
+                    {filter === 'all' ? (
+                      <>
+                        {cell.listeningSec > 0 && (
+                          <i className="listening" style={{ flexGrow: cell.listeningSec }} />
+                        )}
+                        {cell.wordsSec > 0 && (
+                          <i className="words" style={{ flexGrow: cell.wordsSec }} />
+                        )}
+                        {cell.speakSec > 0 && (
+                          <i className="speak" style={{ flexGrow: cell.speakSec }} />
+                        )}
+                      </>
+                    ) : (
+                      <i className={filter} style={{ flexGrow: 1 }} />
+                    )}
+                  </span>
+                ) : (
+                  !cell.isFuture && <span className="study-cal-none">·</span>
+                )}
+              </span>
             </button>
           );
         })}
@@ -217,45 +248,45 @@ export function StudyHeatmap({
 
       <div className="study-cal-foot">
         <div className="study-cal-detail">
-          {selectedCell ? (
+          {displayCell ? (
             <>
               <strong className="study-cal-detail-date">
-                {selectedCell.dateKey} {selectedCell.isToday ? '今天' : selectedCell.weekdayLabel}
+                {displayCell.dateKey} {displayCell.isToday ? '今天' : displayCell.weekdayLabel}
               </strong>
-              {selectedCell.totalSec > 0 ? (
+              {displayCell.totalSec > 0 ? (
                 <>
                   <span className="study-cal-detail-total">
-                    共 {formatStudyDuration(selectedCell.totalSec)}
+                    共 {formatStudyDuration(displayCell.totalSec)}
                   </span>
                   <div className="study-cal-detail-tags">
-                    {selectedCell.listeningSec > 0 && (
+                    {displayCell.listeningSec > 0 && (
                       <button
                         type="button"
                         className="study-cal-tag listening"
                         onClick={() => onJumpModule?.('listening')}
                       >
                         <i aria-hidden="true" />
-                        精听 {formatStudyDuration(selectedCell.listeningSec)}
+                        精听 {formatStudyDuration(displayCell.listeningSec)}
                       </button>
                     )}
-                    {selectedCell.wordsSec > 0 && (
+                    {displayCell.wordsSec > 0 && (
                       <button
                         type="button"
                         className="study-cal-tag words"
                         onClick={() => onJumpModule?.('words')}
                       >
                         <i aria-hidden="true" />
-                        单词 {formatStudyDuration(selectedCell.wordsSec)}
+                        单词 {formatStudyDuration(displayCell.wordsSec)}
                       </button>
                     )}
-                    {selectedCell.speakSec > 0 && (
+                    {displayCell.speakSec > 0 && (
                       <button
                         type="button"
                         className="study-cal-tag speak"
                         onClick={() => onJumpModule?.('speak')}
                       >
                         <i aria-hidden="true" />
-                        口语 {formatStudyDuration(selectedCell.speakSec)}
+                        口语 {formatStudyDuration(displayCell.speakSec)}
                       </button>
                     )}
                   </div>
@@ -268,13 +299,32 @@ export function StudyHeatmap({
         </div>
 
         <div className="study-cal-legend" data-mod={filter} aria-hidden="true">
-          <span>未学</span>
-          <i className="lv-0" />
-          <i className="lv-1" />
-          <i className="lv-2" />
-          <i className="lv-3" />
-          <i className="lv-4" />
-          <span>多</span>
+          {filter === 'all' ? (
+            <>
+              <span className="study-cal-key">
+                <i className="listening" />
+                精听
+              </span>
+              <span className="study-cal-key">
+                <i className="words" />
+                单词
+              </span>
+              <span className="study-cal-key">
+                <i className="speak" />
+                口语
+              </span>
+            </>
+          ) : (
+            <>
+              <span>未学</span>
+              <i className="lv-0" />
+              <i className="lv-1" />
+              <i className="lv-2" />
+              <i className="lv-3" />
+              <i className="lv-4" />
+              <span>多</span>
+            </>
+          )}
         </div>
       </div>
     </section>
