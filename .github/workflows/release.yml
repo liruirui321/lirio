@@ -37,17 +37,19 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           VER=$(node -p "require('./package.json').version")
+          rm -f src-tauri/src/bin/prepare-material.rs
           if [ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
-            npx tauri build --target universal-apple-darwin --config '{"bundle":{"resources":["resources/tts/*","resources/vad/*"],"createUpdaterArtifacts":true}}'
+            npx tauri build --bundles app --target universal-apple-darwin --config '{"bundle":{"resources":["resources/tts/*","resources/vad/*"],"createUpdaterArtifacts":true}}'
           else
-            npx tauri build --target universal-apple-darwin --config '{"bundle":{"resources":["resources/tts/*","resources/vad/*"]}}'
+            npx tauri build --bundles app --target universal-apple-darwin --config '{"bundle":{"resources":["resources/tts/*","resources/vad/*"]}}'
           fi
           mkdir -p out
-          cp target/universal-apple-darwin/release/bundle/dmg/*.dmg "out/Lirio-${VER}-macos.dmg" || true
+          hdiutil create -volname Lirio -srcfolder target/universal-apple-darwin/release/bundle/macos/Lirio.app -ov -format UDZO "out/Lirio-${VER}-macos.dmg"
           if [ -f target/universal-apple-darwin/release/bundle/macos/Lirio.app.tar.gz ]; then
             cp target/universal-apple-darwin/release/bundle/macos/Lirio.app.tar.gz "out/Lirio-${VER}-macos.app.tar.gz"
             cp target/universal-apple-darwin/release/bundle/macos/Lirio.app.tar.gz.sig "out/Lirio-${VER}-macos.app.tar.gz.sig"
           fi
+          ls -lh out/
       - uses: actions/upload-artifact@v4
         with:
           name: dist-macos
