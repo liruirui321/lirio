@@ -1004,7 +1004,7 @@ export async function proxyTranscribe(wavBytes: Uint8Array, _feature = '云端�
 }
 
 export interface StreamAsrToken {
-  provider: 'tencent' | 'soniox';
+  provider: 'tencent' | 'soniox' | 'deepgram';
   wsUrl: string;
   model: string;
   apiKey?: string;

@@ -108,6 +108,9 @@ function stripSecretsFromSpeakState(raw: unknown): unknown {
       textApiKey: '',
       speechApiKey: '',
       qwenRealtimeApiKey: '',
+      streamAsrAppId: '',
+      streamAsrSecretId: '',
+      streamAsrApiKey: '',
       providers: cleanProviders,
     },
   };
@@ -154,6 +157,9 @@ function mergeLocalSpeakSecrets(incoming: unknown, existingLocalRaw: string | nu
         textApiKey: typeof localCfg.textApiKey === 'string' ? localCfg.textApiKey : '',
         speechApiKey: typeof localCfg.speechApiKey === 'string' ? localCfg.speechApiKey : '',
         qwenRealtimeApiKey: typeof localCfg.qwenRealtimeApiKey === 'string' ? localCfg.qwenRealtimeApiKey : '',
+        streamAsrAppId: typeof localCfg.streamAsrAppId === 'string' ? localCfg.streamAsrAppId : '',
+        streamAsrSecretId: typeof localCfg.streamAsrSecretId === 'string' ? localCfg.streamAsrSecretId : '',
+        streamAsrApiKey: typeof localCfg.streamAsrApiKey === 'string' ? localCfg.streamAsrApiKey : '',
         providers: mergedProviders,
       },
     };

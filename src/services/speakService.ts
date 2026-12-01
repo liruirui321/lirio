@@ -151,6 +151,12 @@ export interface SpeakConfig {
   speechBaseUrl?: string;
   speechModel?: string;
   speechVoice?: string;
+  streamAsrMode?: 'off' | 'api';
+  streamAsrProvider?: 'tencent' | 'deepgram' | 'soniox';
+  streamAsrAppId?: string;
+  streamAsrSecretId?: string;
+  streamAsrApiKey?: string;
+  streamAsrModel?: string;
   speakLevel?: SpeakLevel;
   voiceEngine?: 'pipeline' | 'qwen_realtime';
   qwenRealtimeApiKey?: string;
@@ -459,6 +465,12 @@ const DEFAULT_CONFIG: SpeakConfig = {
   speechBaseUrl: 'https://api.openai.com/v1',
   speechModel: 'tts-1',
   speechVoice: 'alloy',
+  streamAsrMode: 'off',
+  streamAsrProvider: 'tencent',
+  streamAsrAppId: '',
+  streamAsrSecretId: '',
+  streamAsrApiKey: '',
+  streamAsrModel: '',
   speakLevel: 'L2',
 };
 
@@ -847,6 +859,105 @@ let cachedStreamUserToken: string | null = null;
 let streamTokenInflight: Promise<StreamAsrToken | null> | null = null;
 let streamRetryAfterMs = 0;
 
+export async function signTencentAsrWsUrl(
+  appId: string,
+  secretId: string,
+  secretKey: string,
+  model = '16k_zh_large',
+  opts?: { timestamp?: number; expired?: number; nonce?: number; voiceId?: string },
+): Promise<string> {
+  const cleanAppId = appId.trim();
+  const cleanSecretId = secretId.trim();
+  const cleanSecretKey = secretKey.trim();
+  const cleanModel = model.trim() || '16k_zh_large';
+  const timestamp = opts?.timestamp ?? Math.floor(Date.now() / 1000);
+  const expired = opts?.expired ?? timestamp + 1800;
+  const nonce = opts?.nonce ?? (Math.floor(Math.random() * 900_000_000) + 100_000);
+  const voiceId = opts?.voiceId ?? (crypto.randomUUID ? crypto.randomUUID().replace(/-/g, '') : String(Date.now()));
+
+  const params: Record<string, string> = {
+    engine_model_type: cleanModel,
+    expired: String(expired),
+    needvad: '1',
+    nonce: String(nonce),
+    secretid: cleanSecretId,
+    timestamp: String(timestamp),
+    voice_format: '1',
+    voice_id: voiceId,
+    word_info: '2',
+  };
+  const sortedKeys = Object.keys(params).sort();
+  const rawQuery = sortedKeys.map((k) => `${k}=${params[k]}`).join('&');
+  const signStr = `asr.cloud.tencent.com/asr/v2/${cleanAppId}?${rawQuery}`;
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    'raw',
+    enc.encode(cleanSecretKey),
+    { name: 'HMAC', hash: 'SHA-1' },
+    false,
+    ['sign'],
+  );
+  const sigBuf = await crypto.subtle.sign('HMAC', key, enc.encode(signStr));
+  const sigBytes = new Uint8Array(sigBuf);
+  let bin = '';
+  for (let i = 0; i < sigBytes.length; i++) bin += String.fromCharCode(sigBytes[i]);
+  const signature = btoa(bin);
+  const encodedQuery = sortedKeys
+    .map((k) => `${encodeURIComponent(k)}=${encodeURIComponent(params[k])}`)
+    .join('&');
+  return `wss://asr.cloud.tencent.com/asr/v2/${cleanAppId}?${encodedQuery}&signature=${encodeURIComponent(signature)}`;
+}
+
+async function buildLocalStreamAsrToken(cfg: SpeakConfig): Promise<StreamAsrToken | null> {
+  if (cfg.streamAsrMode !== 'api') return null;
+  const provider = cfg.streamAsrProvider || 'tencent';
+  const ttlSec = 1800;
+  const expiresAt = Date.now() + ttlSec * 1000;
+  if (provider === 'tencent') {
+    const appId = (cfg.streamAsrAppId || '').trim();
+    const secretId = (cfg.streamAsrSecretId || '').trim();
+    const secretKey = (cfg.streamAsrApiKey || '').trim();
+    if (!appId || !secretId || !secretKey) return null;
+    const model = (cfg.streamAsrModel || '').trim() || '16k_zh_large';
+    const wsUrl = await signTencentAsrWsUrl(appId, secretId, secretKey, model);
+    return {
+      provider: 'tencent',
+      wsUrl,
+      model,
+      singleUse: true,
+      expiresAt,
+      expiresInSeconds: ttlSec,
+    };
+  }
+  const apiKey = (cfg.streamAsrApiKey || '').trim();
+  if (!apiKey) return null;
+  if (provider === 'deepgram') {
+    const model = (cfg.streamAsrModel || '').trim() || 'nova-2';
+    const wsUrl =
+      `wss://api.deepgram.com/v1/listen?model=${encodeURIComponent(model)}` +
+      '&encoding=linear16&sample_rate=16000&channels=1&interim_results=true&punctuate=true&smart_format=true&language=multi';
+    return {
+      provider: 'deepgram',
+      wsUrl,
+      apiKey,
+      model,
+      singleUse: false,
+      expiresAt,
+      expiresInSeconds: ttlSec,
+    };
+  }
+  const model = (cfg.streamAsrModel || '').trim() || 'stt-rt-preview';
+  return {
+    provider: 'soniox',
+    wsUrl: 'wss://stt-rt.soniox.com/transcribe-websocket',
+    apiKey,
+    model,
+    singleUse: false,
+    expiresAt,
+    expiresInSeconds: ttlSec,
+  };
+}
+
 function fetchOrReuseStreamToken(forceRefresh = false): Promise<StreamAsrToken | null> {
   const acct = getAccountState();
   if (!acct.token) {
@@ -887,6 +998,12 @@ function fetchOrReuseStreamToken(forceRefresh = false): Promise<StreamAsrToken |
 }
 
 async function consumeStreamToken(): Promise<StreamAsrToken | null> {
+  const localTok = await buildLocalStreamAsrToken(loadSpeakState().config);
+  if (localTok) return localTok;
+
+  const acct = getAccountState();
+  if (!acct.token || acct.proCloudSpeech === false) return null;
+
   const tok = await fetchOrReuseStreamToken(false);
   if (!tok) return null;
   if (tok.singleUse) {
@@ -901,7 +1018,10 @@ async function consumeStreamToken(): Promise<StreamAsrToken | null> {
 }
 
 export function warmupStreamAsr(): void {
-  if (!getAccountState().token) return;
+  const cfg = loadSpeakState().config;
+  if (cfg.streamAsrMode === 'api') return;
+  const acct = getAccountState();
+  if (!acct.token || acct.proCloudSpeech === false) return;
   void fetchOrReuseStreamToken(false);
 }
 
@@ -928,7 +1048,7 @@ export function createStreamAsrSession(opts: {
 }): StreamAsrSession {
   const tStart = performance.now();
   let ws: WebSocket | null = null;
-  let activeProvider: 'tencent' | 'soniox' = 'soniox';
+  let activeProvider: 'tencent' | 'soniox' | 'deepgram' = 'soniox';
   let configSent = false;
   let finishing = false;
   let cancelled = false;
@@ -937,6 +1057,7 @@ export function createStreamAsrSession(opts: {
   let nonFinalText = '';
   const tencentSegments = new Map<number, string>();
   const tencentWordMap = new Map<number, SpeechWordTiming[]>();
+  const deepgramWords: SpeechWordTiming[] = [];
   let lastDisplay = '';
   const pendingChunks: Uint8Array[] = [];
   let finishResolve: (() => void) | null = null;
@@ -944,7 +1065,9 @@ export function createStreamAsrSession(opts: {
   const formatDisplay = () =>
     activeProvider === 'tencent'
       ? joinTencentSegments(tencentSegments)
-      : (finalText + nonFinalText).replace(/[ \t]{2,}/g, ' ').trim();
+      : activeProvider === 'deepgram'
+        ? [finalText.trim(), nonFinalText.trim()].filter(Boolean).join(' ').replace(/[ \t]{2,}/g, ' ').trim()
+        : (finalText + nonFinalText).replace(/[ \t]{2,}/g, ' ').trim();
 
   const resolveFinish = () => {
     const fn = finishResolve;
@@ -994,7 +1117,9 @@ export function createStreamAsrSession(opts: {
         socket =
           tok.provider === 'tencent'
             ? new WebSocket(tok.wsUrl)
-            : new WebSocket(tok.wsUrl, ['soniox-api-key', tok.apiKey || '']);
+            : tok.provider === 'deepgram'
+              ? new WebSocket(tok.wsUrl, ['token', tok.apiKey || ''])
+              : new WebSocket(tok.wsUrl, ['soniox-api-key', tok.apiKey || '']);
       } catch {
         settle(false);
         return;
@@ -1083,6 +1208,64 @@ export function createStreamAsrSession(opts: {
             }
           }
           if (msg.final === 1) {
+            resolveFinish();
+          }
+          return;
+        }
+
+        if (tok.provider === 'deepgram') {
+          let dg: {
+            type?: string;
+            is_final?: boolean;
+            from_finalize?: boolean;
+            error?: string;
+            err_code?: string;
+            channel?: {
+              alternatives?: Array<{
+                transcript?: string;
+                words?: Array<{ word?: string; punctuated_word?: string; start?: number; end?: number }>;
+              }>;
+            };
+          };
+          try {
+            dg = JSON.parse(String(ev.data || '{}'));
+          } catch {
+            return;
+          }
+          if (dg.error || dg.err_code) {
+            closeSocket();
+            settle(false);
+            resolveFinish();
+            return;
+          }
+          const alt = dg.channel?.alternatives?.[0];
+          const transcript = typeof alt?.transcript === 'string' ? alt.transcript.trim() : '';
+          if (transcript) {
+            receivedAnyToken = true;
+            if (dg.is_final) {
+              finalText = finalText ? `${finalText} ${transcript}` : transcript;
+              nonFinalText = '';
+              if (Array.isArray(alt?.words)) {
+                for (const w of alt.words) {
+                  const word = String(w?.punctuated_word || w?.word || '').trim();
+                  if (!word) continue;
+                  deepgramWords.push({
+                    word,
+                    startMs: Math.max(0, Math.round((Number(w?.start) || 0) * 1000)),
+                    endMs: Math.max(0, Math.round((Number(w?.end) || 0) * 1000)),
+                  });
+                }
+              }
+            } else {
+              nonFinalText = transcript;
+            }
+            const display = formatDisplay();
+            if (display && display !== lastDisplay) {
+              lastDisplay = display;
+              opts.onPartial?.(display);
+            }
+          }
+          if (finishing && (dg.from_finalize || dg.type === 'Metadata')) {
             resolveFinish();
           }
           return;
@@ -1181,7 +1364,13 @@ export function createStreamAsrSession(opts: {
           window.setTimeout(resolve, 2500);
         });
         try {
-          ws.send(activeProvider === 'tencent' ? JSON.stringify({ type: 'end' }) : '');
+          ws.send(
+            activeProvider === 'tencent'
+              ? JSON.stringify({ type: 'end' })
+              : activeProvider === 'deepgram'
+                ? JSON.stringify({ type: 'CloseStream' })
+                : '',
+          );
         } catch {}
         await donePromise;
       }
@@ -1190,7 +1379,12 @@ export function createStreamAsrSession(opts: {
       const result = formatDisplay();
       recordDiagEvent({
         stage: 'asr',
-        route: activeProvider === 'tencent' ? 'tencent-asr-rt' : 'soniox-rt',
+        route:
+          activeProvider === 'tencent'
+            ? 'tencent-asr-rt'
+            : activeProvider === 'deepgram'
+              ? 'deepgram-rt'
+              : 'soniox-rt',
         durationMs: performance.now() - tStart,
         ok: result.length > 0,
       });
@@ -1203,6 +1397,9 @@ export function createStreamAsrSession(opts: {
       closeSocket();
     },
     getWordTimings(): SpeechWordTiming[] {
+      if (activeProvider === 'deepgram') {
+        return [...deepgramWords].sort((a, b) => a.startMs - b.startMs);
+      }
       const keys = [...tencentWordMap.keys()].sort((a, b) => a - b);
       const out: SpeechWordTiming[] = [];
       for (const k of keys) {

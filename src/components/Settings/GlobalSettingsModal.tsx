@@ -140,6 +140,12 @@ const ACCENT_OPTS: SelectOption[] = [
   { value: 'in', label: '印音 IN' },
 ];
 
+const STREAM_ASR_PROVIDER_OPTS: SelectOption[] = [
+  { value: 'tencent', label: '腾讯云实时语音（国内直连）' },
+  { value: 'deepgram', label: 'Deepgram（Nova）' },
+  { value: 'soniox', label: 'Soniox' },
+];
+
 const DEFAULT_COMMUNITY_CONFIG: CommunityConfig = {
   qqGroupNumber: '966587892',
   qqGroupName: 'Lirio 使用交流群',
@@ -179,6 +185,7 @@ export function GlobalSettingsModal({
 
   const [showTextKey, setShowTextKey] = useState(false);
   const [showSpeechKey, setShowSpeechKey] = useState(false);
+  const [showStreamAsrKey, setShowStreamAsrKey] = useState(false);
   const [testingConn, setTestingConn] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; msg: string } | null>(null);
   const [statusMsg, setStatusMsg] = useState('');
@@ -997,6 +1004,132 @@ export function GlobalSettingsModal({
                       </div>
                     </>
                   )}
+                </div>
+
+                <div className="settings-row-between" style={{ marginTop: 2 }}>
+                  <span className="settings-section-title">流式语音转写</span>
+                  <div className="seg-pill">
+                    <button
+                      type="button"
+                      className={config.streamAsrMode !== 'api' ? 'active' : ''}
+                      onClick={() => updateConfig({ streamAsrMode: 'off' })}
+                    >
+                      本地 Whisper
+                    </button>
+                    <button
+                      type="button"
+                      className={config.streamAsrMode === 'api' ? 'active' : ''}
+                      onClick={() => updateConfig({ streamAsrMode: 'api' })}
+                    >
+                      流式 API
+                    </button>
+                  </div>
+                </div>
+
+                <div className="provider-form">
+                  {config.streamAsrMode === 'api' && (
+                    <>
+                      <div className="settings-two-col">
+                        <div className="speak-field">
+                          <label>供应商</label>
+                          <CustomSelect
+                            value={config.streamAsrProvider || 'tencent'}
+                            options={STREAM_ASR_PROVIDER_OPTS}
+                            minWidth={160}
+                            onChange={(val) =>
+                              updateConfig({
+                                streamAsrProvider: val as SpeakConfig['streamAsrProvider'],
+                              })
+                            }
+                          />
+                        </div>
+                        <div className="speak-field">
+                          <label>Model</label>
+                          <input
+                            type="text"
+                            value={config.streamAsrModel || ''}
+                            placeholder={
+                              (config.streamAsrProvider || 'tencent') === 'tencent'
+                                ? '16k_zh_large'
+                                : (config.streamAsrProvider || 'tencent') === 'deepgram'
+                                  ? 'nova-2'
+                                  : 'stt-rt-preview'
+                            }
+                            onChange={(e) => updateConfig({ streamAsrModel: e.target.value })}
+                          />
+                        </div>
+                      </div>
+
+                      {(config.streamAsrProvider || 'tencent') === 'tencent' ? (
+                        <>
+                          <div className="settings-two-col">
+                            <div className="speak-field">
+                              <label>AppId</label>
+                              <input
+                                type="text"
+                                value={config.streamAsrAppId || ''}
+                                placeholder="例如：1300000000"
+                                onChange={(e) => updateConfig({ streamAsrAppId: e.target.value })}
+                              />
+                            </div>
+                            <div className="speak-field">
+                              <label>SecretId</label>
+                              <input
+                                type="text"
+                                value={config.streamAsrSecretId || ''}
+                                placeholder="AKID..."
+                                onChange={(e) => updateConfig({ streamAsrSecretId: e.target.value })}
+                              />
+                            </div>
+                          </div>
+                          <div className="speak-field">
+                            <label>SecretKey</label>
+                            <div className="settings-key-row">
+                              <input
+                                type={showStreamAsrKey ? 'text' : 'password'}
+                                value={config.streamAsrApiKey || ''}
+                                placeholder="SecretKey..."
+                                onChange={(e) => updateConfig({ streamAsrApiKey: e.target.value })}
+                              />
+                              <button
+                                type="button"
+                                className="icon-btn"
+                                title={showStreamAsrKey ? '隐藏' : '显示'}
+                                aria-label="切换流式转写密钥"
+                                onClick={() => setShowStreamAsrKey((s) => !s)}
+                              >
+                                <IconEye size={15} />
+                              </button>
+                            </div>
+                          </div>
+                        </>
+                      ) : (
+                        <div className="speak-field">
+                          <label>API Key</label>
+                          <div className="settings-key-row">
+                            <input
+                              type={showStreamAsrKey ? 'text' : 'password'}
+                              value={config.streamAsrApiKey || ''}
+                              placeholder="填写 API Key..."
+                              onChange={(e) => updateConfig({ streamAsrApiKey: e.target.value })}
+                            />
+                            <button
+                              type="button"
+                              className="icon-btn"
+                              title={showStreamAsrKey ? '隐藏' : '显示'}
+                              aria-label="切换流式转写密钥"
+                              onClick={() => setShowStreamAsrKey((s) => !s)}
+                            >
+                              <IconEye size={15} />
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </>
+                  )}
+                  <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>
+                    对话时优先走流式实时转写；未配置或断网时自动回退内置 Whisper。
+                  </div>
                 </div>
 
                 <div className="import-modal-actions" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
