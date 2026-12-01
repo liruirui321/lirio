@@ -6710,3 +6710,237 @@ textarea:focus { outline: none; }
   font-size: 11.5px;
   font-weight: 500;
 }
+
+/* ---------- Tencent Streaming ASR Guide & 5h Free Banner ---------- */
+.stream-asr-guide-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 12px;
+  background: var(--bg);
+}
+.stream-asr-guide-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.stream-asr-free-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-bright);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.stream-asr-free-note {
+  font-size: 11.5px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.stream-asr-guide-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border: none;
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--accent-bright);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
+  transition: background 0.16s cubic-bezier(0.23, 1, 0.32, 1), transform 0.14s cubic-bezier(0.23, 1, 0.32, 1);
+}
+.stream-asr-guide-btn:hover {
+  background: var(--accent-soft);
+}
+.stream-asr-guide-btn:active {
+  transform: scale(0.97);
+}
+
+.tencent-guide-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 260;
+  background: rgba(20, 24, 21, 0.44);
+  backdrop-filter: blur(6px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+.tencent-guide-card {
+  width: 100%;
+  max-width: 600px;
+  max-height: 90vh;
+  overflow-y: auto;
+  border-radius: 22px;
+  background: var(--card-bg);
+  box-shadow: var(--menu-shadow);
+  padding: 20px 22px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+  animation: tencentGuideIn 0.2s cubic-bezier(0.23, 1, 0.32, 1);
+}
+@keyframes tencentGuideIn {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+.tencent-guide-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.tencent-guide-head-title h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text-strong);
+}
+.tencent-guide-free-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 13px;
+  border-radius: 14px;
+  background: var(--accent-soft);
+}
+.tencent-guide-free-icon {
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--accent-bright);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+.tencent-guide-free-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.tencent-guide-free-copy strong {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--accent-bright);
+}
+.tencent-guide-free-copy span {
+  font-size: 11.5px;
+  line-height: 1.48;
+  color: var(--text);
+}
+.tencent-guide-steps {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  padding: 4px;
+  border-radius: 14px;
+  background: var(--surface-2);
+}
+.tencent-guide-step-pill {
+  border: none;
+  border-radius: 10px;
+  padding: 7px 10px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background 0.16s cubic-bezier(0.23, 1, 0.32, 1), color 0.16s cubic-bezier(0.23, 1, 0.32, 1), transform 0.14s cubic-bezier(0.23, 1, 0.32, 1);
+}
+.tencent-guide-step-pill:hover {
+  color: var(--text-strong);
+}
+.tencent-guide-step-pill:active {
+  transform: scale(0.97);
+}
+.tencent-guide-step-pill.active {
+  background: var(--surface);
+  color: var(--accent-bright);
+  font-weight: 600;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.06);
+}
+.tencent-guide-diagram {
+  border-radius: 14px;
+  background: var(--surface-2);
+  padding: 6px;
+  box-shadow: inset 0 0 0 1px rgba(128, 128, 128, 0.08);
+}
+.tencent-guide-desc {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 2px 2px 0;
+}
+.tencent-guide-desc-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-strong);
+}
+.tencent-guide-desc p {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--text);
+}
+.tencent-guide-desc small {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+.tencent-guide-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 4px;
+  flex-wrap: wrap;
+}
+.tencent-guide-link-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.tencent-guide-open-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.tencent-guide-nav {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+@media (max-width: 600px) {
+  .tencent-guide-card {
+    padding: 16px;
+  }
+  .tencent-guide-steps {
+    grid-template-columns: 1fr;
+  }
+}

@@ -71,6 +71,7 @@ import {
   type UpdateState,
 } from '../../services/updaterService';
 import {
+  IconBulb,
   IconCheck,
   IconClose,
   IconCopy,
@@ -81,6 +82,7 @@ import {
   IconReplay,
   IconUpload,
 } from '../Icons';
+import { TencentAsrGuideModal } from './TencentAsrGuideModal';
 
 export type GlobalSettingsTab = 'ai' | 'data' | 'feedback';
 
@@ -186,6 +188,7 @@ export function GlobalSettingsModal({
   const [showTextKey, setShowTextKey] = useState(false);
   const [showSpeechKey, setShowSpeechKey] = useState(false);
   const [showStreamAsrKey, setShowStreamAsrKey] = useState(false);
+  const [tencentGuideOpen, setTencentGuideOpen] = useState(false);
   const [testingConn, setTestingConn] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; msg: string } | null>(null);
   const [statusMsg, setStatusMsg] = useState('');
@@ -218,6 +221,7 @@ export function GlobalSettingsModal({
     if (isOpen) {
       setTab(initialTab);
       setQrPreviewOpen(false);
+      setTencentGuideOpen(false);
     }
   }, [isOpen, initialTab]);
 
@@ -618,7 +622,8 @@ export function GlobalSettingsModal({
   };
 
   return (
-    <div className="import-modal-backdrop" onClick={onClose}>
+    <>
+      <div className="import-modal-backdrop" onClick={onClose}>
       <div
         className="import-modal global-settings-modal"
         role="dialog"
@@ -1035,6 +1040,20 @@ export function GlobalSettingsModal({
                   <div className="provider-form">
                     {(config.streamAsrProvider || 'tencent') === 'tencent' ? (
                       <>
+                        <div className="stream-asr-guide-bar">
+                          <div className="stream-asr-guide-info">
+                            <span className="stream-asr-free-pill">每月免费 5 小时</span>
+                            <span className="stream-asr-free-note">个人日常够用 · 未填回退本地 Whisper</span>
+                          </div>
+                          <button
+                            type="button"
+                            className="stream-asr-guide-btn"
+                            onClick={() => setTencentGuideOpen(true)}
+                          >
+                            <IconBulb size={13} />
+                            <span>图文指南</span>
+                          </button>
+                        </div>
                         <div className="settings-two-col">
                           <div className="speak-field">
                             <label>供应商</label>
@@ -1767,6 +1786,12 @@ export function GlobalSettingsModal({
           </div>
         )}
       </div>
-    </div>
+      </div>
+      <TencentAsrGuideModal
+        isOpen={tencentGuideOpen}
+        onClose={() => setTencentGuideOpen(false)}
+        onOpenUrl={(url) => void openUrlSafe(url)}
+      />
+    </>
   );
 }
