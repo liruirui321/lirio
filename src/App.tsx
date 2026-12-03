@@ -1798,7 +1798,7 @@ export default function App() {
           </div>
         </div>
       )}
-      {mistakeReminder.shouldRemind && hub !== 'words' && (
+      {mistakeReminder.shouldRemind && hub === 'home' && (
         <div
           className={`mistake-reminder-toast${
             !updateState.dismissed &&
