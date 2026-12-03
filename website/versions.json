@@ -1,7 +1,7 @@
 {
   "appName": "Lirio",
-  "latestVersion": "0.5.6",
-  "releaseDate": "2026-12-01",
+  "latestVersion": "0.5.7",
+  "releaseDate": "2026-12-04",
   "releaseBaseUrl": "https://lirio.deltae.tech/releases",
   "githubUrl": "https://github.com/liruirui321/lirio",
   "releasesUrl": "https://github.com/liruirui321/lirio/releases",
@@ -14,9 +14,9 @@
       "format": ".dmg",
       "sizeApprox": "约 135 MB",
       "sizeNote": "内置开源 Kokoro 语音模型",
-      "version": "0.5.6",
-      "filename": "Lirio-0.5.6-macos.dmg",
-      "downloadUrl": "https://lirio.deltae.tech/releases/Lirio-0.5.6-macos.dmg",
+      "version": "0.5.7",
+      "filename": "Lirio-0.5.7-macos.dmg",
+      "downloadUrl": "https://lirio.deltae.tech/releases/Lirio-0.5.7-macos.dmg",
       "autoUpdate": true
     },
     "windows": {
@@ -26,9 +26,9 @@
       "format": ".exe",
       "sizeApprox": "约 125 MB",
       "sizeNote": "内置开源 Kokoro 语音模型",
-      "version": "0.5.6",
-      "filename": "Lirio-0.5.6-windows-x64-setup.exe",
-      "downloadUrl": "https://lirio.deltae.tech/releases/Lirio-0.5.6-windows-x64-setup.exe",
+      "version": "0.5.7",
+      "filename": "Lirio-0.5.7-windows-x64-setup.exe",
+      "downloadUrl": "https://lirio.deltae.tech/releases/Lirio-0.5.7-windows-x64-setup.exe",
       "autoUpdate": true
     },
     "android": {
@@ -38,9 +38,9 @@
       "format": ".apk",
       "sizeApprox": "约 120 MB",
       "sizeNote": "内置开源 Kokoro 语音模型",
-      "version": "0.5.6",
-      "filename": "Lirio-0.5.6-android.apk",
-      "downloadUrl": "https://lirio.deltae.tech/releases/Lirio-0.5.6-android.apk",
+      "version": "0.5.7",
+      "filename": "Lirio-0.5.7-android.apk",
+      "downloadUrl": "https://lirio.deltae.tech/releases/Lirio-0.5.7-android.apk",
       "autoUpdate": true
     },
     "ios": {
@@ -50,13 +50,20 @@
       "format": "敬请期待",
       "statusNote": "敬请期待",
       "comingSoon": true,
-      "version": "0.5.6",
+      "version": "0.5.7",
       "filename": "",
       "downloadUrl": "",
       "autoUpdate": false
     }
   },
   "history": [
+    {
+      "version": "0.5.7",
+      "date": "2026-12-04",
+      "highlights": [
+        "「学习日历」改用格内比例色块直观展示精听/单词/口语投入占比与总时长，取消易截断的长文悬浮气泡；错词巩固悬浮提醒改为仅在主页显示，不遮挡各学习页底部控件"
+      ]
+    },
     {
       "version": "0.5.6",
       "date": "2026-12-01",
