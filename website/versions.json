@@ -1,7 +1,7 @@
 {
   "appName": "Lirio",
-  "latestVersion": "0.5.7",
-  "releaseDate": "2026-12-04",
+  "latestVersion": "0.5.8",
+  "releaseDate": "2026-12-06",
   "releaseBaseUrl": "https://lirio.deltae.tech/releases",
   "githubUrl": "https://github.com/liruirui321/lirio",
   "releasesUrl": "https://github.com/liruirui321/lirio/releases",
@@ -14,9 +14,9 @@
       "format": ".dmg",
       "sizeApprox": "约 135 MB",
       "sizeNote": "内置开源 Kokoro 语音模型",
-      "version": "0.5.7",
-      "filename": "Lirio-0.5.7-macos.dmg",
-      "downloadUrl": "https://lirio.deltae.tech/releases/Lirio-0.5.7-macos.dmg",
+      "version": "0.5.8",
+      "filename": "Lirio-0.5.8-macos.dmg",
+      "downloadUrl": "https://lirio.deltae.tech/releases/Lirio-0.5.8-macos.dmg",
       "autoUpdate": true
     },
     "windows": {
@@ -26,9 +26,9 @@
       "format": ".exe",
       "sizeApprox": "约 125 MB",
       "sizeNote": "内置开源 Kokoro 语音模型",
-      "version": "0.5.7",
-      "filename": "Lirio-0.5.7-windows-x64-setup.exe",
-      "downloadUrl": "https://lirio.deltae.tech/releases/Lirio-0.5.7-windows-x64-setup.exe",
+      "version": "0.5.8",
+      "filename": "Lirio-0.5.8-windows-x64-setup.exe",
+      "downloadUrl": "https://lirio.deltae.tech/releases/Lirio-0.5.8-windows-x64-setup.exe",
       "autoUpdate": true
     },
     "android": {
@@ -38,9 +38,9 @@
       "format": ".apk",
       "sizeApprox": "约 120 MB",
       "sizeNote": "内置开源 Kokoro 语音模型",
-      "version": "0.5.7",
-      "filename": "Lirio-0.5.7-android.apk",
-      "downloadUrl": "https://lirio.deltae.tech/releases/Lirio-0.5.7-android.apk",
+      "version": "0.5.8",
+      "filename": "Lirio-0.5.8-android.apk",
+      "downloadUrl": "https://lirio.deltae.tech/releases/Lirio-0.5.8-android.apk",
       "autoUpdate": true
     },
     "ios": {
@@ -50,13 +50,20 @@
       "format": "敬请期待",
       "statusNote": "敬请期待",
       "comingSoon": true,
-      "version": "0.5.7",
+      "version": "0.5.8",
       "filename": "",
       "downloadUrl": "",
       "autoUpdate": false
     }
   },
   "history": [
+    {
+      "version": "0.5.8",
+      "date": "2026-12-06",
+      "highlights": [
+        "口语复盘重说录音支持点击节奏条任意位置跳听并修正在 WKWebView 下的起跳时机，修复重说记录重启后丢失问题；悬停节奏条在下方直出前后词上下文定位，取消遮挡标题的悬浮文字气泡"
+      ]
+    },
     {
       "version": "0.5.7",
       "date": "2026-12-04",
