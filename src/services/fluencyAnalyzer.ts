@@ -1129,10 +1129,15 @@ export interface FluencyDrillRecord {
   bestMlr: number;
   bestWpm: number;
   lastTelemetry?: TurnFluencyTelemetry;
+  lastHasAudio?: boolean;
   smoothText?: string;
   smoothPhrase?: string;
   smoothZh?: string;
   updatedAt: number;
+}
+
+export function getDrillAudioId(turnId: string): string {
+  return `drill:${turnId}`;
 }
 
 export interface StallDrillItem {

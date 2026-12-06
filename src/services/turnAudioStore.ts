@@ -146,3 +146,34 @@ export async function deleteTurnAudio(turnId: string): Promise<void> {
     db.close();
   }
 }
+
+/** Wait for metadata if needed so WKWebView seeks reliably before play(). */
+export async function seekAudioElementToSec(
+  audio: HTMLAudioElement,
+  targetSec: number,
+): Promise<void> {
+  const safeTarget = Math.max(0, targetSec);
+  if (audio.readyState < 1) {
+    await new Promise<void>((resolve) => {
+      let settled = false;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        audio.removeEventListener('loadedmetadata', finish);
+        window.clearTimeout(timer);
+        resolve();
+      };
+      const timer = window.setTimeout(finish, 1500);
+      audio.addEventListener('loadedmetadata', finish, { once: true });
+    });
+  }
+  try {
+    const clamped =
+      Number.isFinite(audio.duration) && audio.duration > 0
+        ? Math.min(safeTarget, Math.max(0, audio.duration - 0.05))
+        : safeTarget;
+    audio.currentTime = clamped;
+  } catch {
+    // Ignore seek errors on unloaded media
+  }
+}

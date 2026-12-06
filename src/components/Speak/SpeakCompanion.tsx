@@ -4,10 +4,11 @@ import { listen } from '@tauri-apps/api/event';
 import { bytesToBase64, warmDirectConnection } from '../../services/accountService';
 import { setNativeKeepScreenOn } from '../../services/platform';
 import { recordStudySeconds } from '../../services/studyTimeService';
-import { loadTurnAudioBytes, loadTurnAudioUrl, saveTurnAudio } from '../../services/turnAudioStore';
+import { loadTurnAudioBytes, loadTurnAudioUrl, saveTurnAudio, seekAudioElementToSec } from '../../services/turnAudioStore';
 import {
   analyzeTurnFluency,
   backfillSessionFluencyFromAudio,
+  getDrillAudioId,
   type TurnFluencyTelemetry,
 } from '../../services/fluencyAnalyzer';
 import { FluencyAnalyticsPanel } from '../FluencyAnalyticsPanel';
@@ -1991,17 +1992,7 @@ export function SpeakCompanion({
       const audio = inlineAudioRef.current;
       if (!audio) return;
       const targetSec = Math.max(0, startMs / 1000);
-      try {
-        if (audio.readyState >= 1) {
-          audio.currentTime = targetSec;
-        } else {
-          audio.onloadedmetadata = () => {
-            try {
-              audio.currentTime = targetSec;
-            } catch {}
-          };
-        }
-      } catch {}
+      await seekAudioElementToSec(audio, targetSec);
       setInlinePlayTurnId(turnId);
       setInlinePlayTimeMs(Math.round(targetSec * 1000));
       try {
@@ -2060,6 +2051,11 @@ export function SpeakCompanion({
             setStatusMsg('录音过短，请完整重说这句后再结束。');
             return;
           }
+          const drillAudioId = getDrillAudioId(turn.id);
+          if (inlinePlayTurnId === drillAudioId) {
+            stopInlinePlay();
+          }
+          await saveTurnAudio(drillAudioId, wav);
           let spokenText = '';
           try {
             spokenText = (await transcribeVoice(wav)).trim();
@@ -2099,6 +2095,7 @@ export function SpeakCompanion({
                   bestMlr: Math.max(prevRec?.bestMlr || 0, newTelemetry.meanLengthOfRun),
                   bestWpm: Math.max(prevRec?.bestWpm || 0, newTelemetry.articulationWpm),
                   lastTelemetry: newTelemetry,
+                  lastHasAudio: true,
                   smoothText: prevRec?.smoothText || turn.review?.naturalRewrite || undefined,
                   smoothPhrase,
                   smoothZh,
@@ -3363,19 +3360,44 @@ export function SpeakCompanion({
                           isPlaying={isPlayingThis}
                           onSeekMs={t.hasAudio ? (ms) => void playInlineTurnAt(t.id, ms) : undefined}
                         />
-                        {drillRec?.lastTelemetry && (
-                          <div className="stall-drill-result">
-                            <div className="stall-drill-result-meta">
-                              <span>
-                                第 {drillRec.attempts} 次重说 · 最长停顿{' '}
-                                <b>{(drillRec.lastTelemetry.longestPauseMs / 1000).toFixed(1)}s</b> · 连续词长{' '}
-                                <b>{drillRec.lastTelemetry.meanLengthOfRun} 词</b>
-                                {drillRec.cleared ? ' · 已压进 0.5s 内' : ' · 目标压至 <0.5s'}
-                              </span>
+                        {drillRec?.lastTelemetry && (() => {
+                          const drillAudioId = getDrillAudioId(t.id);
+                          const isPlayingDrill = inlinePlayTurnId === drillAudioId;
+                          return (
+                            <div className="stall-drill-result">
+                              <div className="stall-drill-result-meta">
+                                <span>
+                                  第 {drillRec.attempts} 次重说 · 最长停顿{' '}
+                                  <b>{(drillRec.lastTelemetry.longestPauseMs / 1000).toFixed(1)}s</b> · 连续词长{' '}
+                                  <b>{drillRec.lastTelemetry.meanLengthOfRun} 词</b>
+                                  {drillRec.cleared ? ' · 已压进 0.5s 内' : ' · 目标压至 <0.5s'}
+                                </span>
+                                {drillRec.lastHasAudio && (
+                                  <button
+                                    type="button"
+                                    className={`icon-btn${isPlayingDrill ? ' active' : ''}`}
+                                    title={isPlayingDrill ? '停止重说原声' : '播放本次重说'}
+                                    aria-label={isPlayingDrill ? '停止重说原声' : '播放本次重说'}
+                                    onClick={() => void playInlineTurnAt(drillAudioId, 0, true)}
+                                  >
+                                    {isPlayingDrill ? <IconStop size={13} /> : <IconVolume size={13} />}
+                                  </button>
+                                )}
+                              </div>
+                              <FluencyRhythmStrip
+                                telemetry={drillRec.lastTelemetry}
+                                compact
+                                currentTimeMs={isPlayingDrill ? inlinePlayTimeMs : null}
+                                isPlaying={isPlayingDrill}
+                                onSeekMs={
+                                  drillRec.lastHasAudio
+                                    ? (ms) => void playInlineTurnAt(drillAudioId, ms)
+                                    : undefined
+                                }
+                              />
                             </div>
-                            <FluencyRhythmStrip telemetry={drillRec.lastTelemetry} compact />
-                          </div>
-                        )}
+                          );
+                        })()}
                       </div>
                     );
                   })}
@@ -4054,17 +4076,7 @@ export function SpeakCompanion({
             };
           }
           const targetSec = Math.max(0, startMs / 1000);
-          try {
-            if (audio.readyState >= 1) {
-              audio.currentTime = targetSec;
-            } else {
-              audio.onloadedmetadata = () => {
-                try {
-                  audio!.currentTime = targetSec;
-                } catch {}
-              };
-            }
-          } catch {}
+          await seekAudioElementToSec(audio, targetSec);
           setDrawerAudioTimeMs(Math.round(targetSec * 1000));
           try {
             await audio.play();

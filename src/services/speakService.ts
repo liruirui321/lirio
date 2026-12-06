@@ -558,6 +558,8 @@ export function loadSpeakState(): SpeakPersistedState {
         practicedTopics,
         activePersonaId,
         callViewMode,
+        fluencyDrills:
+          parsed.fluencyDrills && typeof parsed.fluencyDrills === 'object' ? parsed.fluencyDrills : undefined,
       };
     }
   } catch {

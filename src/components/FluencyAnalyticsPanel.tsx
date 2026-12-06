@@ -4,6 +4,7 @@ import {
   backfillSessionFluencyFromAudio,
   clusterFluencyBottlenecks,
   extractStallDrillItems,
+  getDrillAudioId,
   getPauseCauseShortLabel,
   getPauseRootCauseMeta,
   type FluencyDrillRecord,
@@ -21,7 +22,7 @@ import {
   synthesizeSpeech,
   transcribeVoice,
 } from '../services/speakService';
-import { loadTurnAudioUrl } from '../services/turnAudioStore';
+import { loadTurnAudioUrl, saveTurnAudio, seekAudioElementToSec } from '../services/turnAudioStore';
 import { CustomSelect } from './Corpus/CustomSelect';
 import { FluencyRhythmStrip } from './Speak/FluencyRhythmStrip';
 import {
@@ -171,11 +172,7 @@ export function FluencyAnalyticsPanel({
       const audio = new Audio(url);
       audioRef.current = audio;
       if (startSec > 0) {
-        audio.onloadedmetadata = () => {
-          try {
-            if (startSec < audio.duration) audio.currentTime = startSec;
-          } catch {}
-        };
+        await seekAudioElementToSec(audio, startSec);
       }
       audio.onended = () => stopAllAudio();
       audio.onerror = () => stopAllAudio();
@@ -291,6 +288,7 @@ export function FluencyAnalyticsPanel({
           setDrillError('录音过短，请完整说出整句后再点击结束。');
           return;
         }
+        await saveTurnAudio(getDrillAudioId(item.turnId), wav);
         let spokenText = '';
         try {
           spokenText = (await transcribeVoice(wav)).trim();
@@ -333,6 +331,7 @@ export function FluencyAnalyticsPanel({
               bestMlr: Math.max(prev?.bestMlr || 0, newTelemetry.meanLengthOfRun),
               bestWpm: Math.max(prev?.bestWpm || 0, newTelemetry.articulationWpm),
               lastTelemetry: newTelemetry,
+              lastHasAudio: true,
               smoothText: prev?.smoothText || item.existingSmoothText,
               smoothPhrase,
               smoothZh: prev?.smoothZh || item.existingZh,
@@ -743,19 +742,44 @@ export function FluencyAnalyticsPanel({
                     </div>
                   </div>
 
-                  {drill?.lastTelemetry && (
-                    <div className="stall-drill-result">
-                      <div className="stall-drill-result-meta">
-                        <span>
-                          第 {drill.attempts} 次重说 · 最长停顿{' '}
-                          <b>{(drill.lastTelemetry.longestPauseMs / 1000).toFixed(1)}s</b> · 连续词长{' '}
-                          <b>{drill.lastTelemetry.meanLengthOfRun} 词</b>
-                          {drill.cleared ? ' · 已压进 0.5s 内' : ' · 目标压至 <0.5s'}
-                        </span>
+                  {drill?.lastTelemetry && (() => {
+                    const drillAudioId = getDrillAudioId(item.turnId);
+                    const isPlayingDrill = Boolean(playingKey && playingKey.startsWith(`${drillAudioId}:`));
+                    return (
+                      <div className="stall-drill-result">
+                        <div className="stall-drill-result-meta">
+                          <span>
+                            第 {drill.attempts} 次重说 · 最长停顿{' '}
+                            <b>{(drill.lastTelemetry.longestPauseMs / 1000).toFixed(1)}s</b> · 连续词长{' '}
+                            <b>{drill.lastTelemetry.meanLengthOfRun} 词</b>
+                            {drill.cleared ? ' · 已压进 0.5s 内' : ' · 目标压至 <0.5s'}
+                          </span>
+                          {drill.lastHasAudio && (
+                            <button
+                              type="button"
+                              className={`icon-btn${isPlayingDrill ? ' active' : ''}`}
+                              title={isPlayingDrill ? '停止重说原声' : '播放本次重说'}
+                              aria-label={isPlayingDrill ? '停止重说原声' : '播放本次重说'}
+                              onClick={() =>
+                                isPlayingDrill ? stopAllAudio() : void playExampleAt(drillAudioId, 0)
+                              }
+                            >
+                              {isPlayingDrill ? <IconStop size={13} /> : <IconVolume size={13} />}
+                            </button>
+                          )}
+                        </div>
+                        <FluencyRhythmStrip
+                          telemetry={drill.lastTelemetry}
+                          compact
+                          onSeekMs={
+                            drill.lastHasAudio
+                              ? (ms) => void playExampleAt(drillAudioId, ms)
+                              : undefined
+                          }
+                        />
                       </div>
-                      <FluencyRhythmStrip telemetry={drill.lastTelemetry} compact />
-                    </div>
-                  )}
+                    );
+                  })()}
                 </article>
               );
             })}
